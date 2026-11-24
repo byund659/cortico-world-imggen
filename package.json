@@ -1,0 +1,83 @@
+{
+  "name": "cortico-world-imggen",
+  "version": "0.4.3",
+  "type": "module",
+  "description": "生图工具包：给桌宠画她现在的样子（做饭、出门买菜、按描述换造型），支持云端口与本机 ComfyUI，可与其他插件联动。",
+  "license": "MIT",
+  "main": "./src/definition.ts",
+  "exports": {
+    ".": "./src/definition.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "scripts",
+    "icon.png",
+    "describe.json",
+    "README.md",
+    "发布说明-0.4.0.md",
+    "发布说明-0.4.1.md",
+    "发布说明-0.4.2.md",
+    "更新公告-0.4.2.md",
+    "发布说明-0.4.3.md",
+    "更新公告-0.4.3.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "describe": "node --experimental-transform-types --no-warnings scripts/gen-describe.mjs",
+    "test": "node --experimental-transform-types --no-warnings scripts/test-providers.mjs",
+    "test:library": "node --experimental-transform-types --no-warnings scripts/test-library.mjs",
+    "test:studio": "node --experimental-transform-types --no-warnings scripts/test-studio.mjs",
+    "smoke": "node --experimental-transform-types --no-warnings --import ./scripts/smoke-loader.mjs scripts/smoke.mjs",
+    "verify": "node --experimental-transform-types --no-warnings --import ./scripts/smoke-loader.mjs scripts/verify-framework.mjs",
+    "selftest": "node --experimental-transform-types --no-warnings scripts/selftest.mjs",
+    "release:check": "node --experimental-transform-types --no-warnings scripts/test-providers.mjs && node --experimental-transform-types --no-warnings scripts/test-library.mjs && node --experimental-transform-types --no-warnings scripts/test-studio.mjs"
+  },
+  "keywords": [
+    "cortico-world",
+    "cortico",
+    "coopanion",
+    "image-generation",
+    "text-to-image",
+    "reference-library",
+    "qq"
+  ],
+  "cortico": {
+    "kind": "world",
+    "api": 6,
+    "displayName": "鱼的生图包",
+    "describe": "describe.json",
+    "tags": [
+      "im",
+      "qq",
+      "internet",
+      "creative",
+      "requires-key",
+      "external-setup",
+      "experimental",
+      "unofficial-api"
+    ],
+    "locales": {
+      "zh": {
+        "displayName": "鱼的生图包",
+        "description": "给你的大肥鱼加上生图工具包，随时随地展示她现在的样子，例如正在做饭，或者依你描述造型，出门买菜，可与其他插件联动。支持本地参考库（人物/服饰/场景/道具）与关键词词表，云端接口与本机 ComfyUI 双后端，人物 LoRA 与画风/姿势工作流自由搭配，出图直接发到 QQ，后台出图不卡对话。"
+      },
+      "en": {
+        "displayName": "Fish's Image Pack",
+        "description": "Image generation with a local reference library and keyword presets, sending results straight to QQ. Dual backend (cloud API or local ComfyUI) with backend profiles: backend + endpoint + model + key switch as one group. Character LoRA pairs with any style/pose workflow; background drawing keeps chat responsive."
+      }
+    },
+    "icon": "icon.png"
+  },
+  "dependencies": {},
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/cormini/cortico-world-imggen.git"
+  },
+  "homepage": "https://github.com/cormini/cortico-world-imggen#readme"
+}

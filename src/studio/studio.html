@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>鱼的生图包</title>
+<link rel="icon" href="/icon.png">
+<style>
+  :root {
+    --bg: #f6f6f7; --panel: #ffffff; --line: #e3e3e6; --text: #1c1c1e; --dim: #6b6b70;
+    --accent: #4a6cf7; --accent-soft: #eef1ff; --danger: #d64545; --ok: #2f9e63;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1b1d; --panel: #232326; --line: #34343a; --text: #ececef; --dim: #9a9aa2;
+      --accent: #7b93ff; --accent-soft: #2a2f4a; --danger: #ff6b6b; --ok: #4ecb8d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 14px; padding: 12px 18px;
+    background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20;
+  }
+  header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .02em; }
+  .status { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--dim); flex-wrap: wrap; }
+  .usagebar {
+    display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+    padding: 7px 18px; font-size: 12px; color: var(--dim);
+    background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  .usagebar b { color: var(--accent); font-weight: 650; }
+  .usagebar .sep { color: var(--line); }
+  .usagebar select { width: auto; min-width: 150px; max-width: 260px; padding: 4px 8px; font-size: 12px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 5px; background: var(--dim); }
+  .dot.on { background: var(--ok); }
+  .dot.off { background: var(--danger); }
+  nav { display: flex; gap: 4px; margin-left: auto; }
+  nav button {
+    border: 0; background: transparent; color: var(--dim); padding: 6px 12px; border-radius: 8px;
+    font: inherit; cursor: pointer;
+  }
+  nav button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  main { padding: 18px; max-width: 1180px; margin: 0 auto; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+  .chip {
+    border: 1px solid var(--line); background: var(--panel); color: var(--text);
+    padding: 5px 12px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 13px;
+  }
+  .chip.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  button.primary {
+    border: 0; background: var(--accent); color: #fff; padding: 8px 16px; border-radius: 8px;
+    cursor: pointer; font: inherit; font-weight: 600;
+  }
+  button.primary:disabled { opacity: .5; cursor: default; }
+  button.ghost {
+    border: 1px solid var(--line); background: var(--panel); color: var(--text);
+    padding: 7px 14px; border-radius: 8px; cursor: pointer; font: inherit;
+  }
+  button.danger { border: 1px solid var(--danger); background: transparent; color: var(--danger); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+    cursor: pointer; transition: border-color .12s, transform .12s;
+  }
+  .card:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .card .thumb { aspect-ratio: 1; background: var(--bg) center/cover no-repeat; }
+  .card .meta { padding: 8px 10px 10px; }
+  .card .name { font-weight: 600; font-size: 13px; display: flex; justify-content: space-between; gap: 6px; }
+  .card .sub { color: var(--dim); font-size: 11px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { color: var(--dim); padding: 40px 8px; text-align: center; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .panel + .panel { margin-top: 14px; }
+  .row { display: grid; gap: 10px; grid-template-columns: 120px 1fr; align-items: start; margin-bottom: 10px; }
+  .row > label { color: var(--dim); font-size: 12px; padding-top: 7px; }
+  input[type=text], textarea, select {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 7px 9px; font: inherit;
+  }
+  textarea { resize: vertical; min-height: 62px; }
+  .thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
+  .thumbs img { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+  .overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center;
+    justify-content: center; padding: 20px; z-index: 50;
+  }
+  .dialog { background: var(--panel); border-radius: 14px; width: min(720px, 100%); max-height: 88vh; overflow: auto; padding: 18px; }
+  .dialog h2 { margin: 0 0 14px; font-size: 15px; }
+  .dialog .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  .kw-group { margin-bottom: 18px; }
+  .kw-group h3 { font-size: 13px; margin: 0 0 8px; color: var(--dim); font-weight: 600; }
+  .kw-row { display: grid; grid-template-columns: 150px 1fr 32px; gap: 8px; margin-bottom: 6px; }
+  .kw-row button { border: 0; background: transparent; color: var(--dim); cursor: pointer; font-size: 16px; }
+  .kw-row button:hover { color: var(--danger); }
+  .promptbox { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12px; color: var(--dim); max-height: 220px; overflow: auto; margin-top: 10px; }
+  .checklist { display: flex; flex-wrap: wrap; gap: 6px; }
+  .checklist label {
+    border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; cursor: pointer; font-size: 12px;
+  }
+  .checklist input { margin-right: 5px; }
+  .checklist label.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .msg { font-size: 12px; margin-top: 10px; }
+  .msg.err { color: var(--danger); }
+  .msg.ok { color: var(--ok); }
+  .warn { background: var(--accent-soft); color: var(--accent); border-radius: 8px; padding: 8px 12px; font-size: 12px; margin-bottom: 12px; }
+  .drop { border: 1px dashed var(--line); border-radius: 10px; padding: 14px; text-align: center; color: var(--dim); font-size: 12px; }
+  .drop.hot { border-color: var(--accent); color: var(--accent); }
+
+  /* ── 视觉打磨（0.4.2）：品牌头、卡片阴影、更顺的间距 ── */
+  :root {
+    --radius: 14px;
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.05), 0 1px 3px rgba(0,0,0,.04);
+    --shadow-md: 0 4px 14px rgba(0,0,0,.08);
+    --accent-2: #7f5af0;
+    --grad: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --shadow-sm: 0 1px 2px rgba(0,0,0,.35), 0 1px 3px rgba(0,0,0,.3);
+      --shadow-md: 0 6px 20px rgba(0,0,0,.45);
+      --accent-2: #a78bfa;
+    }
+  }
+  body {
+    background:
+      radial-gradient(1200px 500px at 12% -10%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%),
+      radial-gradient(900px 420px at 92% 0%, color-mix(in srgb, var(--accent-2) 8%, transparent), transparent 70%),
+      var(--bg);
+    background-attachment: fixed;
+  }
+  header {
+    padding: 10px 18px; gap: 12px; box-shadow: var(--shadow-sm);
+    background: color-mix(in srgb, var(--panel) 86%, transparent);
+    backdrop-filter: saturate(150%) blur(10px);
+  }
+  header .brand { display: flex; align-items: center; gap: 10px; }
+  header .brand img {
+    width: 30px; height: 30px; border-radius: 9px; object-fit: cover;
+    box-shadow: var(--shadow-sm); flex: none;
+  }
+  header h1 { font-size: 15px; font-weight: 680; letter-spacing: .015em; }
+  header .sub { font-size: 11px; color: var(--dim); margin-top: 1px; }
+  nav button { border-radius: 10px; padding: 7px 13px; transition: background .15s, color .15s; }
+  nav button:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--text); }
+  nav button.active { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); }
+  main { padding: 20px 18px 56px; max-width: 1220px; }
+  .panel { border-radius: var(--radius); box-shadow: var(--shadow-sm); }
+  .card { border-radius: var(--radius); box-shadow: var(--shadow-sm); }
+  .card:hover { box-shadow: var(--shadow-md); transform: translateY(-2px); }
+  .card .meta { padding: 9px 11px 11px; }
+  button.primary {
+    background: var(--grad); border-radius: 10px; padding: 8px 16px;
+    box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 4px 12px color-mix(in srgb, var(--accent) 26%, transparent);
+    transition: transform .12s, filter .12s;
+  }
+  button.primary:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.04); }
+  button.ghost { border-radius: 10px; }
+  button.ghost:hover { border-color: var(--accent); color: var(--accent); }
+  .chip { transition: border-color .15s, color .15s, background .15s; }
+  .chip:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+  input[type=text], textarea, select { border-radius: 10px; transition: border-color .15s, box-shadow .15s; }
+  input[type=text]:focus, textarea:focus, select:focus {
+    outline: none; border-color: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+  .usagebar {
+    background: color-mix(in srgb, var(--panel) 70%, transparent);
+    backdrop-filter: blur(6px);
+  }
+  .dialog { border-radius: 16px; box-shadow: var(--shadow-md); }
+  .grid { gap: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img src="/icon.png" alt="">
+    <div>
+      <h1>鱼的生图包</h1>
+      <div class="sub">参考库 + 关键词 + 人物 LoRA · 本地 / 云端双后端</div>
+    </div>
+  </div>
+  <div class="status" id="status"></div>
+  <nav>
+    <button data-tab="library" class="active">素材库</button>
+    <button data-tab="keywords">关键词</button>
+    <button data-tab="try">试生成</button>
+    <button data-tab="outputs">生成记录</button>
+    <button data-tab="setup">设置</button>
+  </nav>
+</header>
+<div class="usagebar">
+  <span>用法：</span>
+  <b>人物 LoRA</b><span>（画谁 · 决定长相）</span>
+  <span class="sep">＋</span>
+  <b>工作流</b><span>（画风 / 姿势 · 决定怎么画）</span>
+  <span class="sep">→</span>
+  <span>出图。两边自由搭配，同一个工作流可以配不同人物。</span>
+</div>
+<main>
+  <section id="tab-library">
+    <div class="bar" id="catbar"></div>
+    <div class="bar">
+      <button class="primary" id="btn-new">新建条目</button>
+      <span style="color:var(--dim);font-size:12px" id="libhint"></span>
+    </div>
+    <div class="grid" id="libgrid"></div>
+  </section>
+
+  <section id="tab-keywords" hidden>
+    <div class="bar">
+      <button class="primary" id="btn-save-kw">保存词表</button>
+      <span style="color:var(--dim);font-size:12px">名字会被模型直接引用；改了名字，之前的习惯叫法可以写进别名</span>
+    </div>
+    <div id="kwbody"></div>
+  </section>
+
+  <section id="tab-try" hidden>
+    <div class="panel">
+      <div class="row"><label>画面</label><textarea id="t-prompt" placeholder="例如：窝在沙发上一边刷手机一边笑"></textarea></div>
+      <div class="row"><label>情境</label><select id="t-situation"></select></div>
+      <div class="row"><label>神态</label><select id="t-expression"></select></div>
+      <div class="row"><label>动作</label><select id="t-pose"></select></div>
+      <div class="row"><label>镜头</label><select id="t-shot"></select></div>
+      <div class="row"><label>光线</label><select id="t-light"></select></div>
+      <div class="row"><label>人物</label><div class="checklist" id="t-characters"></div></div>
+      <div class="row"><label>服饰</label><div class="checklist" id="t-outfits"></div></div>
+      <div class="row"><label>场景</label><select id="t-scene"></select></div>
+      <div class="row"><label>道具</label><div class="checklist" id="t-props"></div></div>
+      <div class="row"><label>尺寸 / 张数</label>
+        <div style="flex:1">
+          <div style="display:flex;gap:8px;align-items:center">
+            <input type="text" id="t-size" style="max-width:160px">
+            <input type="text" id="t-count" style="max-width:80px" value="1" title="一次画几张">
+          </div>
+          <div class="sizes" id="t-sizes" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"></div>
+        </div>
+      </div>
+    </div>
+    <div class="bar" style="margin-top:12px;display:flex;gap:8px;align-items:center">
+      <button class="primary" id="btn-gen">生成</button>
+      <button class="ghost" id="btn-cancel" hidden>取消</button>
+      <span id="genmsg" class="msg"></span>
+      <span style="margin-left:auto;color:var(--dim);font-size:12px">Ctrl+Enter 也能生成</span>
+    </div>
+    <div id="genout"></div>
+    <div id="genprompt"></div>
+  </section>
+
+  <section id="tab-outputs" hidden>
+    <div class="bar"><span style="color:var(--dim);font-size:12px" id="outhint"></span></div>
+    <div class="grid" id="outgrid"></div>
+  </section>
+  <section id="tab-setup" hidden>
+    <div class="panel">
+      <div class="warn">密钥只存在本机数据目录，页面上只显示尾号，不会写进 config.json。优先用这个，别把 key 填在设置页的「API Key」里。</div>
+      <div class="row"><label>接口密钥</label>
+        <div style="flex:1">
+          <input type="password" id="s-key" placeholder="粘贴 API Key，保存后只显示尾号" autocomplete="off" spellcheck="false">
+          <div class="sub" id="s-status" style="color:var(--dim);font-size:12px;margin-top:6px">读取中…</div>
+        </div>
+      </div>
+      <div class="bar" style="margin-top:8px">
+        <button class="primary" id="btn-save-key">保存密钥</button>
+        <button class="ghost" id="btn-clear-key">清除</button>
+        <span class="msg" id="s-msg"></span>
+      </div>
+      <div class="sub" style="color:var(--dim);font-size:12px;margin-top:10px">
+        也可以不用这个页面：把 key 写进部署的 <code>.env</code>，设置页的「API Key 变量名」填同名变量即可。
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const CATS = [['characters','人物'],['outfits','服饰'],['scenes','场景'],['props','道具']];
+const GROUPS = [['situations','情境'],['expressions','神态'],['poses','动作'],['shots','镜头'],['lights','光线']];
+const FIELDS = {
+  characters: [['desc','外观描述'],['persona','人设（不外发）'],['expressions','神态特点'],['defaultOutfit','默认服饰'],['outfitByContext','情境穿搭（睡前=睡衣, 刚睡醒=睡衣）']],
+  outfits: [['desc','设计描述']],
+  scenes: [['desc','空间描述'],['defaultOutfit','默认服饰']],
+  props: [['desc','造型描述']],
+};
+let state = null;
+let cat = 'characters';
+let editing = null;
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+async function api(path, body, signal) {
+  const res = await fetch(path, body === undefined ? { signal } : {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) throw new Error(data.error || data.message || ('HTTP ' + res.status));
+  return data;
+}
+
+async function load() {
+  state = await api('/api/state');
+  renderStatus();
+  renderCatbar();
+  renderLibrary();
+  renderKeywords();
+  renderTry();
+  renderOutputs();
+  loadSecret();
+}
+
+function renderStatus() {
+  const c = state.config;
+  const refs = c.editsUrl
+    ? '参考图 → /images/edits'
+    : '参考图 → JSON image（这家没有 /images/edits）';
+  $('status').innerHTML =
+    '<span><span class="dot ' + (c.hasKey ? 'on' : 'off') + '"></span>' + (c.hasKey ? 'API Key 已配' : '还没配 API Key') + '</span>' +
+    '<span><button id="backendbtn" style="cursor:pointer" title="在本地 ComfyUI 和云端接口之间切换">' +
+      (c.backend === 'local' ? '本地 ComfyUI' : '云端接口') + '</button></span>' +
+    '<span title="本地模型：Krea2 出成品（带 LoRA），Anima 几秒一张（试构图）">模型 <select id="archsel" style="max-width:190px">' +
+      '<option value="krea2"' + ((c.comfyArch || 'krea2') === 'krea2' ? ' selected' : '') + '>Krea2（成品 · 1 分钟）</option>' +
+      '<option value="anima"' + (c.comfyArch === 'anima' ? ' selected' : '') + '>Anima（快速 · 几秒）</option>' +
+    '</select></span>' +
+    '<span title="角色 LoRA：决定画谁的长相">人物 LoRA <select id="lorasel" style="max-width:260px">' +
+      '<option value="">（不挂）</option>' +
+      (c.comfyLoras || []).map(function (f) { return '<option value="' + esc(f) + '"' + (f === c.comfyLora ? ' selected' : '') + '>' + esc(f) + '</option>'; }).join('') +
+      (c.comfyLora && (c.comfyLoras || []).indexOf(c.comfyLora) < 0 ? '<option value="' + esc(c.comfyLora) + '" selected>' + esc(c.comfyLora) + '</option>' : '') +
+    '</select></span>' +
+    '<span title="后端档案：一组后端+接口+模型的预设">档案 <select id="profsel" style="max-width:150px">' +
+      '<option value="">（不用档案）</option>' +
+      (c.profiles || []).map(function (p) { return '<option value="' + esc(p.name) + '"' + (p.name === c.activeProfile ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') +
+    '</select></span>' +
+    '<span title="工作流模板：决定画风和姿势（Krea2 的模板只在 Krea2 模式下能用）">工作流 <select id="wfsel" style="max-width:260px">' +
+      '<option value="">内置' + ((c.comfyArch === 'anima') ? ' Anima' : ' Krea2') + '</option>' +
+      (c.comfyWorkflows || []).map(function (f) {
+        var arch = (c.comfyWorkflowArchs || {})[f] || 'unknown';
+        var now = c.comfyArch === 'anima' ? 'anima' : 'krea2';
+        var bad = arch !== 'unknown' && arch !== now;
+        var tag = arch === 'anima' ? '〔Anima〕' : (arch === 'krea2' ? '〔Krea2〕' : '');
+        return '<option value="' + esc(f) + '"' + (f === baseName(c.comfyWorkflow) ? ' selected' : '') + (bad ? ' disabled' : '') + '>'
+          + esc(f) + tag + (bad ? '（当前模型不能用）' : '') + '</option>';
+      }).join('') +
+    '</select></span>' +
+    '<span>' + esc(c.model) + '</span>' +
+    '<span title="' + esc(c.endpoint) + '">配置 ' + esc(short(c.endpoint, 30)) + '</span>' +
+    '<span title="' + esc(c.generateUrl) + '">纯文字 POST ' + esc(short(c.generateUrl, 52)) + '</span>' +
+    '<span>' + esc(refs) + '</span>' +
+    '<span>参考图上限 ' + c.maxRefs + ' 张</span>';
+  const asel = $('archsel');
+  if (asel) asel.onchange = function () {
+    api('/api/backend', { comfyArch: asel.value }).then(function () { state.config.comfyArch = asel.value; }).catch(function (e) { alert('保存模型失败：' + e.message); });
+  };
+  const ls = $('lorasel');
+  if (ls) ls.onchange = function () {
+    api('/api/backend', { comfyLora: ls.value }).then(function () { state.config.comfyLora = ls.value; }).catch(function (e) { alert('保存 LoRA 失败：' + e.message); });
+  };
+  const pf = $('profsel');
+  if (pf) pf.onchange = function () {
+    if (!pf.value) return;
+    api('/api/backend', { profile: pf.value }).then(function () { location.reload(); }).catch(function (e) { alert('切档案失败：' + e.message); });
+  };
+  const wf = $('wfsel');
+  if (wf) wf.onchange = function () {
+    var dir = (state.config.comfyWorkflowDir || 'H:/AI/ComfyUI/workflows').replace(/\\/g, '/').replace(/\/$/, '');
+    var full = wf.value ? dir + '/' + wf.value : '';
+    api('/api/backend', { comfyWorkflow: full }).then(function () { state.config.comfyWorkflow = full; }).catch(function (e) { alert('保存工作流失败：' + e.message); });
+  };
+  const bb = $('backendbtn');
+  if (bb) bb.onclick = function () {
+    const next = state.config.backend === 'local' ? 'cloud' : 'local';
+    api('/api/backend', { backend: next }).then(load).catch(function (e) { alert('切换失败：' + e.message); });
+  };
+  if (state.problems && state.problems.length) {
+    const bar = document.createElement('div');
+    bar.className = 'warn';
+    bar.textContent = '库里有 ' + state.problems.length + ' 个文件读不动：' + state.problems.slice(0, 3).join('；');
+    const host = $('tab-library');
+    if (!host.querySelector('.warn')) host.insertBefore(bar, host.firstChild);
+  }
+}
+
+function baseName(p) { var s = String(p || ''); var i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')); return i >= 0 ? s.slice(i + 1) : s; }
+
+function short(s, n) { return s.length > n ? s.slice(0, n) + '…' : s; }
+
+function renderCatbar() {
+  $('catbar').innerHTML = CATS.map(([id, label]) =>
+    '<button class="chip ' + (cat === id ? 'active' : '') + '" data-cat="' + id + '">' + label +
+    ' <span style="color:var(--dim)">' + state.library[id].length + '</span></button>').join('');
+  $('catbar').querySelectorAll('[data-cat]').forEach((b) => b.onclick = () => { cat = b.dataset.cat; renderCatbar(); renderLibrary(); });
+  $('libhint').textContent = state.config.libraryRoot;
+}
+
+function renderLibrary() {
+  const items = state.library[cat] || [];
+  const grid = $('libgrid');
+  if (!items.length) {
+    grid.innerHTML = '<div class="empty">这一类还是空的。点「新建条目」，写几句描述、拖几张图进来就行。</div>';
+    return;
+  }
+  grid.innerHTML = items.map((e) => {
+    const cover = e.images[0] || '';
+    const sub = e.tags.length ? e.tags.join(' · ') : (e.desc ? short(e.desc, 22) : (e.images.length ? e.images.length + ' 张参考图' : '没有参考图'));
+    return '<div class="card" data-id="' + esc(e.id) + '">' +
+      '<div class="thumb" style="' + (cover ? 'background-image:url(\'' + cover + '\')' : '') + '">' +
+      (cover ? '' : '<div class="empty" style="padding:36px 8px;font-size:11px">无图</div>') + '</div>' +
+      '<div class="meta"><div class="name">' + esc(e.name) + '</div><div class="sub">' + esc(sub) + '</div></div></div>';
+  }).join('');
+  grid.querySelectorAll('[data-id]').forEach((c) => c.onclick = () => {
+    editing = state.library[cat].find((e) => e.id === c.dataset.id);
+    openEditor();
+  });
+}
+
+function fieldValue(key, raw) {
+  // outfitByContext 存的是对象，表单里显示成「睡前=睡衣, 刚睡醒=睡衣」
+  if (key === 'outfitByContext' && raw && typeof raw === 'object') {
+    return Object.entries(raw).map(([k, v]) => k + '=' + v).join(', ');
+  }
+  return raw || '';
+}
+
+function fieldRows(category, entry) {
+  const fields = FIELDS[category] || [['desc', '描述']];
+  return fields.map(([key, label]) =>
+    '<div class="row"><label>' + label + '</label>' +
+    (key === 'desc' || key === 'persona' || key === 'expressions'
+      ? '<textarea data-f="' + key + '">' + esc(fieldValue(key, entry[key])) + '</textarea>'
+      : '<input type="text" data-f="' + key + '" placeholder="' + (key === 'outfitByContext' ? '睡前=睡衣, 刚睡醒=睡衣' : '') + '" value="' + esc(fieldValue(key, entry[key])) + '">') +
+    '</div>').join('');
+}
+
+function openEditor() {
+  const e = editing;
+  const isNew = !e;
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  overlay.innerHTML =
+    '<div class="dialog"><h2>' + (isNew ? '新建' : '编辑') + ' · ' + CATS.find(([id]) => id === cat)[1] + '</h2>' +
+    '<div class="row"><label>名字</label><input type="text" id="e-name" value="' + esc(e ? e.name : '') + '"></div>' +
+    '<div class="row"><label>别名</label><input type="text" id="e-aliases" placeholder="用逗号分隔，例如 小鱼, 鱼鱼" value="' + esc(e ? e.aliases.join('，') : '') + '"></div>' +
+    '<div class="row"><label>标签</label><input type="text" id="e-tags" placeholder="蓝发，猫耳" value="' + esc(e ? e.tags.join('，') : '') + '"></div>' +
+    fieldRows(cat, e || {}) +
+    (isNew
+      ? '<div class="row"><label>参考图</label><div><div class="drop" id="e-drop">把图片拖进来，或 <a href="#" id="e-pick">点这里选</a></div><div class="thumbs" id="e-thumbs" style="margin-top:8px"></div></div></div>'
+      : (e.loose ? '' : '<div class="row"><label>加参考图</label><div><div class="drop" id="e-drop">拖图片进来</div><div class="thumbs" id="e-thumbs" style="margin-top:8px">' +
+          e.images.map((u) => '<img src="' + u + '">').join('') + '</div></div></div>')) +
+    '<div class="foot">' +
+    (isNew ? '' : '<button class="ghost danger" id="e-del">删除</button>') +
+    '<button class="ghost" id="e-cancel">取消</button>' +
+    '<button class="primary" id="e-save">' + (isNew ? '创建' : '保存') + '</button></div></div>';
+
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.addEventListener('click', (ev) => { if (ev.target === overlay) close(); });
+  $('e-cancel').onclick = close;
+
+  const picked = [];
+  const drop = $('e-drop');
+  const pickInput = document.createElement('input');
+  pickInput.type = 'file';
+  pickInput.accept = 'image/*';
+  pickInput.multiple = true;
+  pickInput.onchange = () => addFiles(pickInput.files);
+  if ($('e-pick')) $('e-pick').onclick = (ev) => { ev.preventDefault(); pickInput.click(); };
+  if (drop) {
+    drop.ondragover = (ev) => { ev.preventDefault(); drop.classList.add('hot'); };
+    drop.ondragleave = () => drop.classList.remove('hot');
+    drop.ondrop = (ev) => { ev.preventDefault(); drop.classList.remove('hot'); addFiles(ev.dataTransfer.files); };
+  }
+  function addFiles(files) {
+    for (const f of files) {
+      if (!f.type.startsWith('image/')) continue;
+      const reader = new FileReader();
+      reader.onload = () => {
+        picked.push({ name: f.name, dataUrl: reader.result });
+        const img = document.createElement('img');
+        img.src = reader.result;
+        $('e-thumbs').appendChild(img);
+      };
+      reader.readAsDataURL(f);
+    }
+  }
+
+  $('e-save').onclick = async () => {
+    const patch = {};
+    overlay.querySelectorAll('[data-f]').forEach((el) => { patch[el.dataset.f] = el.value; });
+    patch.name = $('e-name').value.trim();
+    patch.aliases = $('e-aliases').value;
+    patch.tags = $('e-tags').value;
+    if (!patch.name) { alert('名字不能空'); return; }
+    $('e-save').disabled = true;
+    try {
+      if (isNew) {
+        await api('/api/library/add', { category: cat, name: patch.name, desc: patch.desc, persona: patch.persona,
+          expressions: patch.expressions, defaultOutfit: patch.defaultOutfit, outfitByContext: patch.outfitByContext,
+          aliases: patch.aliases, tags: patch.tags,
+          files: picked });
+      } else {
+        await api('/api/library/update', { category: cat, id: e.id, patch });
+        if (picked.length) await api('/api/library/upload', { category: cat, id: e.id, files: picked });
+      }
+      close();
+      await load();
+    } catch (err) {
+      alert('保存失败：' + err.message);
+      $('e-save').disabled = false;
+    }
+  };
+
+  const del = $('e-del');
+  if (del) del.onclick = async () => {
+    if (!confirm('把「' + e.name + '」挪进回收站？')) return;
+    await api('/api/library/remove', { category: cat, id: e.id });
+    close();
+    await load();
+  };
+}
+
+function renderKeywords() {
+  const p = state.presets;
+  $('kwbody').innerHTML = GROUPS.map(([g, label]) => {
+    const rows = (p[g] || []).map((it, i) =>
+      '<div class="kw-row" data-g="' + g + '" data-i="' + i + '">' +
+      '<input type="text" data-k="name" value="' + esc(it.name) + '">' +
+      (g === 'situations'
+        ? '<input type="text" data-k="desc" value="' + esc(it.desc || '') + '" placeholder="氛围描写；场景/服饰/光线在下面的行里">'
+        : '<input type="text" data-k="text" value="' + esc(it.text || '') + '">') +
+      '<button title="删掉">×</button></div>' +
+      (g === 'situations'
+        ? '<div class="kw-row" style="grid-template-columns:150px 1fr 32px;margin:-4px 0 8px 0" data-g="' + g + '" data-i="' + i + '">' +
+          '<span></span><div style="display:flex;gap:6px"><input type="text" data-k="scene" style="max-width:110px" placeholder="默认场景" value="' + esc(it.scene || '') + '">' +
+          '<input type="text" data-k="outfit" style="max-width:130px" placeholder="默认服饰" value="' + esc(it.outfit || '') + '">' +
+          '<input type="text" data-k="light" style="max-width:130px" placeholder="默认光线" value="' + esc(it.light || '') + '"></div><span></span></div>'
+        : '')).join('');
+    return '<div class="kw-group"><h3>' + label + ' <button class="ghost" style="padding:1px 8px;font-size:11px" data-add="' + g + '">加一条</button></h3>' + rows + '</div>';
+  }).join('');
+
+  $('kwbody').querySelectorAll('[data-add]').forEach((b) => b.onclick = () => {
+    state.presets[b.dataset.add].push({ id: '', name: '新关键词', text: '', scene: '', outfit: '', light: '', desc: '', aliases: [] });
+    renderKeywords();
+  });
+  $('kwbody').querySelectorAll('.kw-row > button').forEach((b) => b.onclick = () => {
+    const row = b.parentElement;
+    state.presets[row.dataset.g].splice(Number(row.dataset.i), 1);
+    renderKeywords();
+  });
+}
+
+$('btn-save-kw').onclick = async () => {
+  const presets = JSON.parse(JSON.stringify(state.presets));
+  $('kwbody').querySelectorAll('.kw-row').forEach((row) => {
+    const g = row.dataset.g, i = Number(row.dataset.i);
+    if (!presets[g] || !presets[g][i]) return;
+    row.querySelectorAll('[data-k]').forEach((el) => { presets[g][i][el.dataset.k] = el.value; });
+  });
+  try {
+    await api('/api/presets/save', { presets });
+    await load();
+    $('btn-save-kw').textContent = '已保存';
+    setTimeout(() => ($('btn-save-kw').textContent = '保存词表'), 1200);
+  } catch (err) { alert('保存失败：' + err.message); }
+};
+
+function fillSelect(id, group, label) {
+  const sel = $(id);
+  sel.innerHTML = '<option value="">（不指定）</option>' + state.presets[group]
+    .map((p) => '<option value="' + esc(p.name) + '">' + esc(p.name) + '</option>').join('');
+}
+
+function fillChecks(id, list) {
+  $(id).innerHTML = list.length
+    ? list.map((e) => '<label><input type="checkbox" value="' + esc(e.name) + '">' + esc(e.name) + '</label>').join('')
+    : '<span style="color:var(--dim);font-size:12px">这一类还是空的</span>';
+  $(id).querySelectorAll('label').forEach((l) => {
+    const box = l.querySelector('input');
+    if (box) box.onchange = () => l.classList.toggle('on', box.checked);
+  });
+}
+
+function checked(id) {
+  return [...$(id).querySelectorAll('input:checked')].map((i) => i.value);
+}
+
+function renderTry() {
+  fillSelect('t-situation', 'situations');
+  fillSelect('t-expression', 'expressions');
+  fillSelect('t-pose', 'poses');
+  fillSelect('t-shot', 'shots');
+  fillSelect('t-light', 'lights');
+  const scenes = state.library.scenes;
+  $('t-scene').innerHTML = '<option value="">（不指定）</option>' + scenes.map((e) => '<option value="' + esc(e.name) + '">' + esc(e.name) + '</option>').join('');
+  fillChecks('t-characters', state.library.characters);
+  fillChecks('t-outfits', state.library.outfits);
+  fillChecks('t-props', state.library.props);
+  $('t-size').value = state.config.size;
+  renderSizePresets();
+  restoreParams();
+  // 表单改动随手记下来，下次打开还在
+  document.querySelectorAll('#tab-try input, #tab-try textarea, #tab-try select').forEach((el) => {
+    el.addEventListener('change', saveParams);
+    if (el.tagName === 'TEXTAREA' || el.type === 'text') el.addEventListener('blur', saveParams);
+  });
+}
+
+const SIZE_PRESETS = [
+  ['方图 1024×1024', '1024x1024'],
+  ['头像 768×768', '768x768'],
+  ['小横屏 1280×720', '1280x720'],
+  ['横屏 1920×1080', '1920x1080'],
+  ['大横屏 2560×1440', '2560x1440'],
+  ['手机壁纸 1080×1920', '1080x1920'],
+  ['宽屏 21:9', '2560x1080'],
+];
+
+/**
+ * 价格倍率：火山方舟这类接口是按输出 token 计费，token ≈ 像素数 / 256，
+ * 所以「相对 1024×1024 的倍数」就约等于「相对价格」。只做提示，不参与请求。
+ */
+function sizeCostLabel(size) {
+  const m = String(size).split('x').map(Number);
+  if (m.length !== 2 || !m[0] || !m[1]) return '';
+  const r = (m[0] * m[1]) / (1024 * 1024);
+  const txt = r >= 1 ? String(Math.round(r * 10) / 10) : String(Math.round(r * 100) / 100);
+  return '（' + txt + '×）';
+}
+
+function renderSizePresets() {
+  const box = $('t-sizes');
+  if (!box) return;
+  box.innerHTML = SIZE_PRESETS.map(([label, value]) =>
+    '<button type="button" class="ghost sizechip" data-size="' + value + '" title="相对 1024×1024 的价格倍率" style="font-size:12px;padding:4px 10px">'
+      + esc(label + sizeCostLabel(value)) + '</button>'
+  ).join('');
+  box.querySelectorAll('[data-size]').forEach((b) => {
+    b.onclick = () => { $('t-size').value = b.dataset.size; saveParams(); };
+  });
+}
+
+/** 生成页的表单参数存一份到浏览器，下次打开还在。 */
+const PARAMS_KEY = 'imggen-try-params';
+function currentParams() {
+  return {
+    prompt: $('t-prompt').value,
+    situation: $('t-situation').value,
+    expression: $('t-expression').value,
+    pose: $('t-pose').value,
+    shot: $('t-shot').value,
+    light: $('t-light').value,
+    scene: $('t-scene').value,
+    size: $('t-size').value,
+    count: $('t-count').value,
+    characters: checked('t-characters'),
+    outfits: checked('t-outfits'),
+    props: checked('t-props'),
+  };
+}
+function saveParams() {
+  try { localStorage.setItem(PARAMS_KEY, JSON.stringify(currentParams())); } catch {}
+}
+function restoreParams() {
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem(PARAMS_KEY) || 'null'); } catch {}
+  if (!p) return;
+  if (typeof p.prompt === 'string') $('t-prompt').value = p.prompt;
+  for (const k of ['situation', 'expression', 'pose', 'shot', 'light', 'scene']) {
+    const el = $('t-' + k);
+    if (el && typeof p[k] === 'string' && [...el.options].some((o) => o.value === p[k])) el.value = p[k];
+  }
+  if (p.size) $('t-size').value = p.size;
+  if (p.count) $('t-count').value = p.count;
+  for (const [k, id] of [['characters', 't-characters'], ['outfits', 't-outfits'], ['props', 't-props']]) {
+    const want = new Set(Array.isArray(p[k]) ? p[k] : []);
+    document.querySelectorAll('#' + id + ' input[type=checkbox]').forEach((cb) => { cb.checked = want.has(cb.value); });
+  }
+}
+
+let generating = null;   // { ctrl, t0, timer }
+let lastResult = null;   // 上一次成功的结果，供「再画一张 / 存库」用
+
+function stopTimer() {
+  if (generating) { clearInterval(generating.timer); generating = null; }
+  const c = $('btn-cancel');
+  if (c) c.hidden = true;
+}
+
+async function doGenerate() {
+  if (generating) return;               // 防连点
+  const prompt = $('t-prompt').value.trim();
+  if (!prompt) { alert('先写点什么画面'); return; }
+  saveParams();
+
+  const btn = $('btn-gen');
+  const cancel = $('btn-cancel');
+  btn.disabled = true;
+  if (cancel) cancel.hidden = false;
+  $('genmsg').className = 'msg';
+  $('genmsg').textContent = '生成中… 0 秒';
+  $('genout').innerHTML = '';
+  $('genprompt').innerHTML = '';
+
+  const ctrl = new AbortController();
+  const t0 = Date.now();
+  generating = { ctrl, t0, timer: setInterval(() => {
+    const s = Math.round((Date.now() - t0) / 1000);
+    $('genmsg').textContent = '生成中… ' + s + ' 秒';
+  }, 1000) };
+
+  try {
+    const r = await api('/api/generate', {
+      prompt,
+      situation: $('t-situation').value,
+      expression: $('t-expression').value,
+      pose: $('t-pose').value,
+      shot: $('t-shot').value,
+      light: $('t-light').value,
+      characters: checked('t-characters'),
+      outfits: checked('t-outfits'),
+      scene: $('t-scene').value,
+      props: checked('t-props'),
+      size: $('t-size').value.trim(),
+      count: Number($('t-count').value) || 1,
+    }, ctrl.signal);
+    stopTimer();
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    if (!r.ok) {
+      $('genmsg').className = 'msg err';
+      $('genmsg').textContent = r.message || '生成失败';
+      return;
+    }
+    lastResult = r;
+    $('genmsg').className = 'msg ok';
+    $('genmsg').textContent = (r.message || '完成') + '（用时 ' + secs + ' 秒）';
+    renderResult(r);
+  } catch (e) {
+    stopTimer();
+    const aborted = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || '')));
+    $('genmsg').className = aborted ? 'msg' : 'msg err';
+    $('genmsg').textContent = aborted ? '已取消（服务端那边可能还在跑，图会存下来）' : ('出错了：' + (e.message || e));
+  } finally {
+    btn.disabled = false;
+    const c = $('btn-cancel');
+    if (c) c.hidden = true;
+  }
+}
+
+function renderResult(r) {
+  const imgs = r.images || [];
+  const acts = '<div class="bar" style="margin-top:8px;gap:8px">' +
+    '<button class="ghost" id="btn-again">再画一张</button>' +
+    '<button class="ghost" id="btn-savelib">存进参考库</button>' +
+    (imgs[0] ? '<button class="ghost" id="btn-copypath">复制路径</button>' : '') +
+    '</div>';
+  $('genout').innerHTML = '<div class="grid" style="margin-top:12px">' +
+    imgs.map((img, i) =>
+      '<div class="card" style="cursor:default"><div class="thumb" style="background-image:url(\'' + img.dataUrl + '\')"></div>' +
+      '<div class="meta"><div class="sub">' + esc(img.name) + '</div>' +
+      '<a class="sub" style="color:var(--accent);cursor:pointer" data-dl="' + i + '">下载</a></div></div>'
+    ).join('') + '</div>' + acts +
+    (r.prompt ? '<details style="margin-top:12px"><summary style="cursor:pointer;color:var(--dim);font-size:12px">看实际发出去的提示词</summary><pre style="white-space:pre-wrap;font-size:12px;margin-top:8px">' + esc(r.prompt) + '</pre></details>' : '');
+
+  $('genout').querySelectorAll('[data-dl]').forEach((a) => {
+    a.onclick = () => {
+      const img = imgs[Number(a.dataset.dl)];
+      const link = document.createElement('a');
+      link.href = img.dataUrl;
+      link.download = img.name || 'imggen.png';
+      link.click();
+    };
+  });
+  const again = $('btn-again');
+  if (again) again.onclick = () => doGenerate();
+  const copypath = $('btn-copypath');
+  if (copypath) copypath.onclick = async () => {
+    const dir = (state.config.saveDir || '').replace(/[\\/]+$/, '');
+    const text = imgs.map((i) => dir + '\\' + i.name).join('\n');
+    try { await navigator.clipboard.writeText(text); copypath.textContent = '已复制'; }
+    catch { window.prompt('复制这个路径：', text); }
+    setTimeout(() => { copypath.textContent = '复制路径'; }, 1500);
+  };
+  const savelib = $('btn-savelib');
+  if (savelib) savelib.onclick = () => openSaveToLibrary(imgs[0]);
+}
+
+/** 把刚生成的图直接建成参考库条目。 */
+function openSaveToLibrary(img) {
+  if (!img) return;
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  overlay.innerHTML =
+    '<div class="dialog"><h2>存进参考库</h2>' +
+    '<div class="row"><label>分类</label><select id="sl-cat">' +
+      [['characters', '人物'], ['outfits', '服饰'], ['scenes', '场景'], ['props', '道具']]
+        .map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('') +
+    '</select></div>' +
+    '<div class="row"><label>名字</label><input type="text" id="sl-name" placeholder="例如 白色围裙装"></div>' +
+    '<div class="row"><label>说明</label><textarea id="sl-desc" placeholder="只写长相或设计，不写表情和姿势"></textarea></div>' +
+    '<div class="foot"><button class="ghost" id="sl-cancel">取消</button><button class="primary" id="sl-save">保存</button></div></div>';
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.addEventListener('click', (ev) => { if (ev.target === overlay) close(); });
+  $('sl-cancel').onclick = close;
+  $('sl-save').onclick = async () => {
+    const name = $('sl-name').value.trim();
+    if (!name) { alert('起个名字'); return; }
+    $('sl-save').disabled = true;
+    try {
+      await api('/api/library/add', {
+        category: $('sl-cat').value,
+        name,
+        desc: $('sl-desc').value.trim(),
+        files: [{ name: img.name || '生成.png', dataUrl: img.dataUrl }],
+      });
+      close();
+      await load();
+      $('genmsg').className = 'msg ok';
+      $('genmsg').textContent = '已存进参考库：' + name;
+    } catch (e) {
+      alert('保存失败：' + e.message);
+      $('sl-save').disabled = false;
+    }
+  };
+}
+
+$('btn-gen').onclick = doGenerate;
+$('btn-cancel').onclick = () => {
+  if (!generating) return;
+  generating.ctrl.abort();
+  stopTimer();
+};
+document.addEventListener('keydown', (ev) => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+    if (!$('tab-try') || $('tab-try').hidden) return;
+    ev.preventDefault();
+    doGenerate();
+  }
+});
+
+function renderOutputs() {
+  const list = state.outputs || [];
+  $('outhint').textContent = state.config.saveDir + '（共 ' + list.length + ' 张，这里只显示最近 60 张）';
+  $('outgrid').innerHTML = list.length
+    ? list.map((o) => '<div class="card" style="cursor:default"><div class="thumb" style="background-image:url(\'' + o.url + '\')"></div>' +
+        '<div class="meta"><div class="sub">' + esc(o.name) + '</div></div></div>').join('')
+    : '<div class="empty">还没有生成过图。</div>';
+}
+
+async function loadSecret() {
+  try {
+    const s = await api('/api/secret');
+    $('s-status').textContent = s.set
+      ? '已保存：' + s.masked
+      : (s.fromEnv ? '未在本页保存；正在用环境变量里的密钥' : '还没配密钥');
+  } catch (e) {
+    $('s-status').textContent = '读不到：' + e.message;
+  }
+}
+
+$('btn-save-key').onclick = async () => {
+  const key = $('s-key').value.trim();
+  if (!key) { $('s-msg').className = 'msg err'; $('s-msg').textContent = '先粘贴密钥'; return; }
+  try {
+    const r = await api('/api/secret', { key });
+    $('s-key').value = '';
+    $('s-msg').className = 'msg ok';
+    $('s-msg').textContent = '已保存 ' + r.masked;
+    await loadSecret();
+  } catch (e) {
+    $('s-msg').className = 'msg err';
+    $('s-msg').textContent = '保存失败：' + e.message;
+  }
+};
+
+$('btn-clear-key').onclick = async () => {
+  try {
+    await api('/api/secret', { key: '' });
+    $('s-msg').className = 'msg ok';
+    $('s-msg').textContent = '已清除';
+    await loadSecret();
+  } catch (e) {
+    $('s-msg').className = 'msg err';
+    $('s-msg').textContent = '清除失败：' + e.message;
+  }
+};
+
+$('btn-new').onclick = () => { editing = null; openEditor(); };
+
+document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('active', x === b));
+  ['library', 'keywords', 'try', 'outputs', 'setup'].forEach((t) => { $('tab-' + t).hidden = t !== b.dataset.tab; });
+});
+
+load().catch((e) => {
+  document.querySelector('main').innerHTML = '<div class="empty">读不到配置：' + esc(e.message) + '</div>';
+});
+</script>
+</body>
+</html>
