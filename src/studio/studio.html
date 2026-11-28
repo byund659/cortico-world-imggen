@@ -1,904 +1,1219 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>鱼的生图包</title>
-<link rel="icon" href="/icon.png">
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>画师工作室 · Cortico Imggen v0.5</title>
 <style>
   :root {
-    --bg: #f6f6f7; --panel: #ffffff; --line: #e3e3e6; --text: #1c1c1e; --dim: #6b6b70;
-    --accent: #4a6cf7; --accent-soft: #eef1ff; --danger: #d64545; --ok: #2f9e63;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #1b1b1d; --panel: #232326; --line: #34343a; --text: #ececef; --dim: #9a9aa2;
-      --accent: #7b93ff; --accent-soft: #2a2f4a; --danger: #ff6b6b; --ok: #4ecb8d;
-    }
+    --bg: #111318;
+    --panel: #181b22;
+    --panel-2: #20242e;
+    --border: #2c313e;
+    --text: #e8ecf4;
+    --muted: #939bb0;
+    --accent: #ff7eb3;
+    --accent-2: #7aa2f7;
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --err: #f87171;
+    --radius: 12px;
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; background: var(--bg); color: var(--text);
-    font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
   }
-  header {
-    display: flex; align-items: center; gap: 14px; padding: 12px 18px;
-    background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20;
+  button, input, select, textarea {
+    font: inherit;
+    color: inherit;
   }
-  header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .02em; }
-  .status { display: flex; gap: 10px; align-items: center; font-size: 12px; color: var(--dim); flex-wrap: wrap; }
-  .usagebar {
-    display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
-    padding: 7px 18px; font-size: 12px; color: var(--dim);
-    background: var(--panel); border-bottom: 1px solid var(--line);
+  button {
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    border-radius: 8px;
+    padding: 7px 14px;
+    transition: 0.15s ease;
   }
-  .usagebar b { color: var(--accent); font-weight: 650; }
-  .usagebar .sep { color: var(--line); }
-  .usagebar select { width: auto; min-width: 150px; max-width: 260px; padding: 4px 8px; font-size: 12px; }
-  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; margin-right: 5px; background: var(--dim); }
-  .dot.on { background: var(--ok); }
-  .dot.off { background: var(--danger); }
-  nav { display: flex; gap: 4px; margin-left: auto; }
-  nav button {
-    border: 0; background: transparent; color: var(--dim); padding: 6px 12px; border-radius: 8px;
-    font: inherit; cursor: pointer;
-  }
-  nav button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-  main { padding: 18px; max-width: 1180px; margin: 0 auto; }
-  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
-  .chip {
-    border: 1px solid var(--line); background: var(--panel); color: var(--text);
-    padding: 5px 12px; border-radius: 999px; cursor: pointer; font: inherit; font-size: 13px;
-  }
-  .chip.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  button:hover { border-color: var(--accent-2); }
   button.primary {
-    border: 0; background: var(--accent); color: #fff; padding: 8px 16px; border-radius: 8px;
-    cursor: pointer; font: inherit; font-weight: 600;
+    background: linear-gradient(135deg, #ff7eb3, #ff5e9c);
+    color: #111;
+    font-weight: 600;
+    border: none;
   }
-  button.primary:disabled { opacity: .5; cursor: default; }
-  button.ghost {
-    border: 1px solid var(--line); background: var(--panel); color: var(--text);
-    padding: 7px 14px; border-radius: 8px; cursor: pointer; font: inherit;
+  button.primary:hover { filter: brightness(1.06); }
+  button.danger { border-color: rgba(248,113,113,0.4); color: var(--err); }
+  button.danger:hover { background: rgba(248,113,113,0.12); }
+  button.sm { padding: 4px 10px; font-size: 12px; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  input, select, textarea {
+    width: 100%;
+    background: #0e1015;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    outline: none;
   }
-  button.danger { border: 1px solid var(--danger); background: transparent; color: var(--danger); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; }
-  .card {
-    background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
-    cursor: pointer; transition: border-color .12s, transform .12s;
-  }
-  .card:hover { border-color: var(--accent); transform: translateY(-1px); }
-  .card .thumb { aspect-ratio: 1; background: var(--bg) center/cover no-repeat; }
-  .card .meta { padding: 8px 10px 10px; }
-  .card .name { font-weight: 600; font-size: 13px; display: flex; justify-content: space-between; gap: 6px; }
-  .card .sub { color: var(--dim); font-size: 11px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .empty { color: var(--dim); padding: 40px 8px; text-align: center; }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
-  .panel + .panel { margin-top: 14px; }
-  .row { display: grid; gap: 10px; grid-template-columns: 120px 1fr; align-items: start; margin-bottom: 10px; }
-  .row > label { color: var(--dim); font-size: 12px; padding-top: 7px; }
-  input[type=text], textarea, select {
-    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
-    border-radius: 8px; padding: 7px 9px; font: inherit;
-  }
-  textarea { resize: vertical; min-height: 62px; }
-  .thumbs { display: flex; gap: 8px; flex-wrap: wrap; }
-  .thumbs img { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
-  .overlay {
-    position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center;
-    justify-content: center; padding: 20px; z-index: 50;
-  }
-  .dialog { background: var(--panel); border-radius: 14px; width: min(720px, 100%); max-height: 88vh; overflow: auto; padding: 18px; }
-  .dialog h2 { margin: 0 0 14px; font-size: 15px; }
-  .dialog .foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
-  .kw-group { margin-bottom: 18px; }
-  .kw-group h3 { font-size: 13px; margin: 0 0 8px; color: var(--dim); font-weight: 600; }
-  .kw-row { display: grid; grid-template-columns: 150px 1fr 32px; gap: 8px; margin-bottom: 6px; }
-  .kw-row button { border: 0; background: transparent; color: var(--dim); cursor: pointer; font-size: 16px; }
-  .kw-row button:hover { color: var(--danger); }
-  .promptbox { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12px; color: var(--dim); max-height: 220px; overflow: auto; margin-top: 10px; }
-  .checklist { display: flex; flex-wrap: wrap; gap: 6px; }
-  .checklist label {
-    border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; cursor: pointer; font-size: 12px;
-  }
-  .checklist input { margin-right: 5px; }
-  .checklist label.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
-  .msg { font-size: 12px; margin-top: 10px; }
-  .msg.err { color: var(--danger); }
-  .msg.ok { color: var(--ok); }
-  .warn { background: var(--accent-soft); color: var(--accent); border-radius: 8px; padding: 8px 12px; font-size: 12px; margin-bottom: 12px; }
-  .drop { border: 1px dashed var(--line); border-radius: 10px; padding: 14px; text-align: center; color: var(--dim); font-size: 12px; }
-  .drop.hot { border-color: var(--accent); color: var(--accent); }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent-2); }
+  textarea { resize: vertical; min-height: 76px; }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 
-  /* ── 视觉打磨（0.4.2）：品牌头、卡片阴影、更顺的间距 ── */
-  :root {
-    --radius: 14px;
-    --shadow-sm: 0 1px 2px rgba(0,0,0,.05), 0 1px 3px rgba(0,0,0,.04);
-    --shadow-md: 0 4px 14px rgba(0,0,0,.08);
-    --accent-2: #7f5af0;
-    --grad: linear-gradient(135deg, var(--accent) 0%, var(--accent-2) 100%);
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 20px;
+    background: rgba(17,19,24,0.92);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --shadow-sm: 0 1px 2px rgba(0,0,0,.35), 0 1px 3px rgba(0,0,0,.3);
-      --shadow-md: 0 6px 20px rgba(0,0,0,.45);
-      --accent-2: #a78bfa;
-    }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+  .badge {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
   }
-  body {
-    background:
-      radial-gradient(1200px 500px at 12% -10%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%),
-      radial-gradient(900px 420px at 92% 0%, color-mix(in srgb, var(--accent-2) 8%, transparent), transparent 70%),
-      var(--bg);
-    background-attachment: fixed;
+  .badge.ok { color: var(--ok); border-color: rgba(74,222,128,0.35); }
+  .badge.warn { color: var(--warn); border-color: rgba(251,191,36,0.35); }
+  .badge.err { color: var(--err); border-color: rgba(248,113,113,0.35); }
+  .badge.arch-anima { color: #7aa2f7; border-color: rgba(122,162,247,0.4); }
+  .badge.arch-krea2 { color: #fbbf24; border-color: rgba(251,191,36,0.4); }
+  .badge.arch-moss { color: #4ade80; border-color: rgba(74,222,128,0.4); }
+
+  .mode-switch {
+    display: inline-flex;
+    background: #0e1015;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 4px;
   }
-  header {
-    padding: 10px 18px; gap: 12px; box-shadow: var(--shadow-sm);
-    background: color-mix(in srgb, var(--panel) 86%, transparent);
-    backdrop-filter: saturate(150%) blur(10px);
+  .mode-switch button {
+    border: none;
+    background: transparent;
+    padding: 6px 14px;
+    border-radius: 7px;
+    color: var(--muted);
+    font-weight: 500;
   }
-  header .brand { display: flex; align-items: center; gap: 10px; }
-  header .brand img {
-    width: 30px; height: 30px; border-radius: 9px; object-fit: cover;
-    box-shadow: var(--shadow-sm); flex: none;
+  .mode-switch button.active {
+    background: var(--panel-2);
+    color: var(--text);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.4);
   }
-  header h1 { font-size: 15px; font-weight: 680; letter-spacing: .015em; }
-  header .sub { font-size: 11px; color: var(--dim); margin-top: 1px; }
-  nav button { border-radius: 10px; padding: 7px 13px; transition: background .15s, color .15s; }
-  nav button:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--text); }
-  nav button.active { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); }
-  main { padding: 20px 18px 56px; max-width: 1220px; }
-  .panel { border-radius: var(--radius); box-shadow: var(--shadow-sm); }
-  .card { border-radius: var(--radius); box-shadow: var(--shadow-sm); }
-  .card:hover { box-shadow: var(--shadow-md); transform: translateY(-2px); }
-  .card .meta { padding: 9px 11px 11px; }
-  button.primary {
-    background: var(--grad); border-radius: 10px; padding: 8px 16px;
-    box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 4px 12px color-mix(in srgb, var(--accent) 26%, transparent);
-    transition: transform .12s, filter .12s;
+
+  .comfy-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 20px;
+    background: #14171f;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
   }
-  button.primary:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.04); }
-  button.ghost { border-radius: 10px; }
-  button.ghost:hover { border-color: var(--accent); color: var(--accent); }
-  .chip { transition: border-color .15s, color .15s, background .15s; }
-  .chip:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
-  input[type=text], textarea, select { border-radius: 10px; transition: border-color .15s, box-shadow .15s; }
-  input[type=text]:focus, textarea:focus, select:focus {
-    outline: none; border-color: var(--accent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+  .vram-wrap { display: flex; align-items: center; gap: 8px; min-width: 180px; }
+  .vram-bar { width: 110px; height: 8px; background: #0b0d12; border-radius: 99px; overflow: hidden; border: 1px solid var(--border); }
+  .vram-fill { height: 100%; background: linear-gradient(90deg, #4ade80, #fbbf24); width: 0%; transition: width 0.3s; }
+
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 20px 0;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
   }
-  .usagebar {
-    background: color-mix(in srgb, var(--panel) 70%, transparent);
-    backdrop-filter: blur(6px);
+  .tabs button {
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 8px 8px 0 0;
+    background: transparent;
+    color: var(--muted);
+    padding: 9px 16px;
+    font-weight: 500;
   }
-  .dialog { border-radius: 16px; box-shadow: var(--shadow-md); }
-  .grid { gap: 14px; }
+  .tabs button.active {
+    color: var(--text);
+    border-bottom-color: var(--accent);
+    background: var(--bg);
+  }
+
+  .container { max-width: 1320px; margin: 0 auto; padding: 20px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .grid-sidebar { display: grid; grid-template-columns: 320px 1fr; gap: 18px; }
+  @media (max-width: 900px) {
+    .grid-2, .grid-sidebar { grid-template-columns: 1fr; }
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .card h3 { margin: 0 0 12px; font-size: 15px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .field { margin-bottom: 12px; }
+  .muted { color: var(--muted); font-size: 12px; }
+
+  .chip-group { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .chip.active {
+    border-color: var(--accent);
+    color: var(--text);
+    background: rgba(255,126,179,0.14);
+  }
+
+  .char-list { display: flex; flex-direction: column; gap: 8px; max-height: 70vh; overflow-y: auto; }
+  .char-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    cursor: pointer;
+  }
+  .char-item.active { border-color: var(--accent); background: rgba(255,126,179,0.1); }
+  .char-thumb {
+    width: 44px; height: 44px; border-radius: 8px; object-fit: cover;
+    background: #0e1015; flex-shrink: 0; border: 1px solid var(--border);
+  }
+
+  .img-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+  .img-tile {
+    position: relative;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    background: #0e1015;
+  }
+  .img-tile img { width: 100%; height: 120px; object-fit: cover; display: block; cursor: zoom-in; }
+  .img-tile .actions {
+    display: flex; justify-content: space-between; gap: 4px;
+    padding: 6px; background: rgba(17,19,24,0.9);
+  }
+
+  .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+  .gallery-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--panel);
+    display: flex; flex-direction: column;
+  }
+  .gallery-card img { width: 100%; height: 220px; object-fit: cover; cursor: zoom-in; background: #0e1015; }
+  .gallery-card .meta { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+
+  .lora-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+  .lora-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--panel);
+    display: flex; flex-direction: column;
+  }
+  .lora-card .preview {
+    height: 170px; background: #0e1015; display: flex; align-items: center; justify-content: center;
+    color: var(--muted); font-size: 12px; position: relative;
+  }
+  .lora-card .preview img { width: 100%; height: 100%; object-fit: cover; }
+  .lora-card .body { padding: 10px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
+
+  .dropzone {
+    border: 2px dashed var(--border);
+    border-radius: var(--radius);
+    padding: 20px;
+    text-align: center;
+    color: var(--muted);
+    cursor: pointer;
+    transition: 0.15s;
+  }
+  .dropzone.drag { border-color: var(--accent); background: rgba(255,126,179,0.08); color: var(--text); }
+
+  .lora-stack-item {
+    display: grid;
+    grid-template-columns: 1fr 120px 56px auto;
+    gap: 8px;
+    align-items: center;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #0e1015;
+    margin-bottom: 8px;
+  }
+
+  .toast {
+    position: fixed; bottom: 20px; right: 20px; z-index: 999;
+    background: var(--panel-2); border: 1px solid var(--border);
+    padding: 10px 16px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    display: none; max-width: 420px; font-size: 13px;
+  }
+  .toast.show { display: block; }
+
+  .modal {
+    position: fixed; inset: 0; z-index: 990;
+    background: rgba(0,0,0,0.82);
+    display: none; align-items: center; justify-content: center; padding: 20px;
+  }
+  .modal.open { display: flex; }
+  .modal-box {
+    max-width: 92vw; max-height: 92vh;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 16px; overflow: auto;
+  }
+  .modal-box img { max-width: 85vw; max-height: 75vh; display: block; border-radius: 8px; }
 </style>
 </head>
 <body>
-<header>
-  <div class="brand">
-    <img src="/icon.png" alt="">
-    <div>
-      <h1>鱼的生图包</h1>
-      <div class="sub">参考库 + 关键词 + 人物 LoRA · 本地 / 云端双后端</div>
+  <header class="topbar">
+    <div class="brand">
+      <span>🎨 画师工作室</span>
+      <span class="badge">v0.5.0</span>
+      <span id="topStatusBadge" class="badge">加载中...</span>
+    </div>
+    <div class="mode-switch" role="tablist">
+      <button id="btnModeCloud" onclick="switchBackend('cloud')">☁️ 云端模式</button>
+      <button id="btnModeComfy" onclick="switchBackend('local')">🖥️ 本地 ComfyUI</button>
+    </div>
+  </header>
+
+  <div id="comfyLiveBar" class="comfy-bar" style="display:none;">
+    <span id="comfyOnlineBadge" class="badge">检测中...</span>
+    <span id="comfyGpuText" class="muted">GPU: -</span>
+    <div class="vram-wrap">
+      <div class="vram-bar"><div id="vramFill" class="vram-fill"></div></div>
+      <span id="vramText" class="muted">VRAM: -</span>
+    </div>
+    <span id="comfyQueueText" class="muted">队列: 0 运行 / 0 等待</span>
+    <span id="comfyArchResident" class="badge" style="display:none;"></span>
+    <div style="margin-left:auto; display:flex; gap:6px;">
+      <button class="sm" onclick="comfyAction('/api/comfy/free', '已请求释放显存')">🧹 释放显存</button>
+      <button class="sm" onclick="comfyAction('/api/comfy/interrupt', '已发送中断信号')">⏹️ 中断</button>
+      <button class="sm danger" onclick="comfyAction('/api/comfy/restart', '已重启 ComfyUI')">🔄 重启</button>
     </div>
   </div>
-  <div class="status" id="status"></div>
-  <nav>
-    <button data-tab="library" class="active">素材库</button>
-    <button data-tab="keywords">关键词</button>
-    <button data-tab="try">试生成</button>
-    <button data-tab="outputs">生成记录</button>
-    <button data-tab="setup">设置</button>
-  </nav>
-</header>
-<div class="usagebar">
-  <span>用法：</span>
-  <b>人物 LoRA</b><span>（画谁 · 决定长相）</span>
-  <span class="sep">＋</span>
-  <b>工作流</b><span>（画风 / 姿势 · 决定怎么画）</span>
-  <span class="sep">→</span>
-  <span>出图。两边自由搭配，同一个工作流可以配不同人物。</span>
-</div>
-<main>
-  <section id="tab-library">
-    <div class="bar" id="catbar"></div>
-    <div class="bar">
-      <button class="primary" id="btn-new">新建条目</button>
-      <span style="color:var(--dim);font-size:12px" id="libhint"></span>
-    </div>
-    <div class="grid" id="libgrid"></div>
-  </section>
 
-  <section id="tab-keywords" hidden>
-    <div class="bar">
-      <button class="primary" id="btn-save-kw">保存词表</button>
-      <span style="color:var(--dim);font-size:12px">名字会被模型直接引用；改了名字，之前的习惯叫法可以写进别名</span>
-    </div>
-    <div id="kwbody"></div>
-  </section>
+  <nav id="tabsNav" class="tabs"></nav>
+  <main id="appMain" class="container">加载中...</main>
 
-  <section id="tab-try" hidden>
-    <div class="panel">
-      <div class="row"><label>画面</label><textarea id="t-prompt" placeholder="例如：窝在沙发上一边刷手机一边笑"></textarea></div>
-      <div class="row"><label>情境</label><select id="t-situation"></select></div>
-      <div class="row"><label>神态</label><select id="t-expression"></select></div>
-      <div class="row"><label>动作</label><select id="t-pose"></select></div>
-      <div class="row"><label>镜头</label><select id="t-shot"></select></div>
-      <div class="row"><label>光线</label><select id="t-light"></select></div>
-      <div class="row"><label>人物</label><div class="checklist" id="t-characters"></div></div>
-      <div class="row"><label>服饰</label><div class="checklist" id="t-outfits"></div></div>
-      <div class="row"><label>场景</label><select id="t-scene"></select></div>
-      <div class="row"><label>道具</label><div class="checklist" id="t-props"></div></div>
-      <div class="row"><label>尺寸 / 张数</label>
-        <div style="flex:1">
-          <div style="display:flex;gap:8px;align-items:center">
-            <input type="text" id="t-size" style="max-width:160px">
-            <input type="text" id="t-count" style="max-width:80px" value="1" title="一次画几张">
-          </div>
-          <div class="sizes" id="t-sizes" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"></div>
-        </div>
+  <div id="toast" class="toast"></div>
+  <div id="lightboxModal" class="modal" onclick="closeModal()">
+    <div class="modal-box" onclick="event.stopPropagation()">
+      <img id="lightboxImg" src="" alt="" />
+      <div class="row" style="margin-top:12px; justify-content:space-between;">
+        <span id="lightboxCaption" class="muted"></span>
+        <button class="sm" onclick="closeModal()">关闭</button>
       </div>
     </div>
-    <div class="bar" style="margin-top:12px;display:flex;gap:8px;align-items:center">
-      <button class="primary" id="btn-gen">生成</button>
-      <button class="ghost" id="btn-cancel" hidden>取消</button>
-      <span id="genmsg" class="msg"></span>
-      <span style="margin-left:auto;color:var(--dim);font-size:12px">Ctrl+Enter 也能生成</span>
-    </div>
-    <div id="genout"></div>
-    <div id="genprompt"></div>
-  </section>
-
-  <section id="tab-outputs" hidden>
-    <div class="bar"><span style="color:var(--dim);font-size:12px" id="outhint"></span></div>
-    <div class="grid" id="outgrid"></div>
-  </section>
-  <section id="tab-setup" hidden>
-    <div class="panel">
-      <div class="warn">密钥只存在本机数据目录，页面上只显示尾号，不会写进 config.json。优先用这个，别把 key 填在设置页的「API Key」里。</div>
-      <div class="row"><label>接口密钥</label>
-        <div style="flex:1">
-          <input type="password" id="s-key" placeholder="粘贴 API Key，保存后只显示尾号" autocomplete="off" spellcheck="false">
-          <div class="sub" id="s-status" style="color:var(--dim);font-size:12px;margin-top:6px">读取中…</div>
-        </div>
-      </div>
-      <div class="bar" style="margin-top:8px">
-        <button class="primary" id="btn-save-key">保存密钥</button>
-        <button class="ghost" id="btn-clear-key">清除</button>
-        <span class="msg" id="s-msg"></span>
-      </div>
-      <div class="sub" style="color:var(--dim);font-size:12px;margin-top:10px">
-        也可以不用这个页面：把 key 写进部署的 <code>.env</code>，设置页的「API Key 变量名」填同名变量即可。
-      </div>
-    </div>
-  </section>
-</main>
+  </div>
 
 <script>
-const CATS = [['characters','人物'],['outfits','服饰'],['scenes','场景'],['props','道具']];
-const GROUPS = [['situations','情境'],['expressions','神态'],['poses','动作'],['shots','镜头'],['lights','光线']];
-const FIELDS = {
-  characters: [['desc','外观描述'],['persona','人设（不外发）'],['expressions','神态特点'],['defaultOutfit','默认服饰'],['outfitByContext','情境穿搭（睡前=睡衣, 刚睡醒=睡衣）']],
-  outfits: [['desc','设计描述']],
-  scenes: [['desc','空间描述'],['defaultOutfit','默认服饰']],
-  props: [['desc','造型描述']],
+var S = {
+  state: null,
+  tab: '',
+  selectedCat: 'characters',
+  selectedId: '',
+  draft: null,
+  loraFilterArch: 'all',
+  loraSearch: '',
+  genMode: 'txt2img',
+  redrawFile: '',
+  redrawDenoise: 0.55,
+  genPrompt: '',
+  genSize: '',
+  genChars: {},
+  genImages: [],
+  generating: false,
+  selectedWorkflowDetail: null,
+  comfyLive: null,
+  liveTimer: null,
+  loraStack: []
 };
-let state = null;
-let cat = 'characters';
-let editing = null;
 
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+var CLOUD_PRESETS = [
+  { name: 'Gemini 官方 (原生)', style: 'gemini', endpoint: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash-image-preview', refMode: 'auto' },
+  { name: 'OpenAI 官方', style: 'openai', endpoint: 'https://api.openai.com/v1/images/generations', model: 'gpt-image-1', refMode: 'edits' },
+  { name: 'SiliconFlow', style: 'siliconflow', endpoint: 'https://api.siliconflow.cn/v1/images/generations', model: 'black-forest-labs/FLUX.1-schnell', refMode: 'json' },
+  { name: '通用兼容中转 (Auto)', style: 'auto', endpoint: 'https://api.openai.com/v1/images/generations', model: 'gemini-2.5-flash-image-preview', refMode: 'auto' }
+];
 
-async function api(path, body, signal) {
-  const res = await fetch(path, body === undefined ? { signal } : {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || data.ok === false) throw new Error(data.error || data.message || ('HTTP ' + res.status));
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function toast(msg, isErr) {
+  var el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.borderColor = isErr ? 'var(--err)' : 'var(--ok)';
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(function () { el.classList.remove('show'); }, 3500);
+}
+
+async function api(url, opts) {
+  var res = await fetch(url, opts);
+  var data = await res.json().catch(function () { return { ok: false, error: 'HTTP ' + res.status }; });
   return data;
 }
 
-async function load() {
-  state = await api('/api/state');
-  renderStatus();
-  renderCatbar();
-  renderLibrary();
-  renderKeywords();
-  renderTry();
-  renderOutputs();
-  loadSecret();
+async function postJson(url, body) {
+  return api(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
 }
 
-function renderStatus() {
-  const c = state.config;
-  const refs = c.editsUrl
-    ? '参考图 → /images/edits'
-    : '参考图 → JSON image（这家没有 /images/edits）';
-  $('status').innerHTML =
-    '<span><span class="dot ' + (c.hasKey ? 'on' : 'off') + '"></span>' + (c.hasKey ? 'API Key 已配' : '还没配 API Key') + '</span>' +
-    '<span><button id="backendbtn" style="cursor:pointer" title="在本地 ComfyUI 和云端接口之间切换">' +
-      (c.backend === 'local' ? '本地 ComfyUI' : '云端接口') + '</button></span>' +
-    '<span title="本地模型：Krea2 出成品（带 LoRA），Anima 几秒一张（试构图）">模型 <select id="archsel" style="max-width:190px">' +
-      '<option value="krea2"' + ((c.comfyArch || 'krea2') === 'krea2' ? ' selected' : '') + '>Krea2（成品 · 1 分钟）</option>' +
-      '<option value="anima"' + (c.comfyArch === 'anima' ? ' selected' : '') + '>Anima（快速 · 几秒）</option>' +
-    '</select></span>' +
-    '<span title="角色 LoRA：决定画谁的长相">人物 LoRA <select id="lorasel" style="max-width:260px">' +
-      '<option value="">（不挂）</option>' +
-      (c.comfyLoras || []).map(function (f) { return '<option value="' + esc(f) + '"' + (f === c.comfyLora ? ' selected' : '') + '>' + esc(f) + '</option>'; }).join('') +
-      (c.comfyLora && (c.comfyLoras || []).indexOf(c.comfyLora) < 0 ? '<option value="' + esc(c.comfyLora) + '" selected>' + esc(c.comfyLora) + '</option>' : '') +
-    '</select></span>' +
-    '<span title="后端档案：一组后端+接口+模型的预设">档案 <select id="profsel" style="max-width:150px">' +
-      '<option value="">（不用档案）</option>' +
-      (c.profiles || []).map(function (p) { return '<option value="' + esc(p.name) + '"' + (p.name === c.activeProfile ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') +
-    '</select></span>' +
-    '<span title="工作流模板：决定画风和姿势（Krea2 的模板只在 Krea2 模式下能用）">工作流 <select id="wfsel" style="max-width:260px">' +
-      '<option value="">内置' + ((c.comfyArch === 'anima') ? ' Anima' : ' Krea2') + '</option>' +
-      (c.comfyWorkflows || []).map(function (f) {
-        var arch = (c.comfyWorkflowArchs || {})[f] || 'unknown';
-        var now = c.comfyArch === 'anima' ? 'anima' : 'krea2';
-        var bad = arch !== 'unknown' && arch !== now;
-        var tag = arch === 'anima' ? '〔Anima〕' : (arch === 'krea2' ? '〔Krea2〕' : '');
-        return '<option value="' + esc(f) + '"' + (f === baseName(c.comfyWorkflow) ? ' selected' : '') + (bad ? ' disabled' : '') + '>'
-          + esc(f) + tag + (bad ? '（当前模型不能用）' : '') + '</option>';
-      }).join('') +
-    '</select></span>' +
-    '<span>' + esc(c.model) + '</span>' +
-    '<span title="' + esc(c.endpoint) + '">配置 ' + esc(short(c.endpoint, 30)) + '</span>' +
-    '<span title="' + esc(c.generateUrl) + '">纯文字 POST ' + esc(short(c.generateUrl, 52)) + '</span>' +
-    '<span>' + esc(refs) + '</span>' +
-    '<span>参考图上限 ' + c.maxRefs + ' 张</span>';
-  const asel = $('archsel');
-  if (asel) asel.onchange = function () {
-    api('/api/backend', { comfyArch: asel.value }).then(function () { state.config.comfyArch = asel.value; }).catch(function (e) { alert('保存模型失败：' + e.message); });
-  };
-  const ls = $('lorasel');
-  if (ls) ls.onchange = function () {
-    api('/api/backend', { comfyLora: ls.value }).then(function () { state.config.comfyLora = ls.value; }).catch(function (e) { alert('保存 LoRA 失败：' + e.message); });
-  };
-  const pf = $('profsel');
-  if (pf) pf.onchange = function () {
-    if (!pf.value) return;
-    api('/api/backend', { profile: pf.value }).then(function () { location.reload(); }).catch(function (e) { alert('切档案失败：' + e.message); });
-  };
-  const wf = $('wfsel');
-  if (wf) wf.onchange = function () {
-    var dir = (state.config.comfyWorkflowDir || 'H:/AI/ComfyUI/workflows').replace(/\\/g, '/').replace(/\/$/, '');
-    var full = wf.value ? dir + '/' + wf.value : '';
-    api('/api/backend', { comfyWorkflow: full }).then(function () { state.config.comfyWorkflow = full; }).catch(function (e) { alert('保存工作流失败：' + e.message); });
-  };
-  const bb = $('backendbtn');
-  if (bb) bb.onclick = function () {
-    const next = state.config.backend === 'local' ? 'cloud' : 'local';
-    api('/api/backend', { backend: next }).then(load).catch(function (e) { alert('切换失败：' + e.message); });
-  };
-  if (state.problems && state.problems.length) {
-    const bar = document.createElement('div');
-    bar.className = 'warn';
-    bar.textContent = '库里有 ' + state.problems.length + ' 个文件读不动：' + state.problems.slice(0, 3).join('；');
-    const host = $('tab-library');
-    if (!host.querySelector('.warn')) host.insertBefore(bar, host.firstChild);
+function openModal(src, caption) {
+  document.getElementById('lightboxImg').src = src;
+  document.getElementById('lightboxCaption').textContent = caption || '';
+  document.getElementById('lightboxModal').classList.add('open');
+}
+function closeModal() {
+  document.getElementById('lightboxModal').classList.remove('open');
+}
+
+function isComfy() {
+  return S.state && S.state.config && S.state.config.backend === 'local';
+}
+
+function syncLoraStackFromConfig() {
+  var cfg = (S.state && S.state.config) || {};
+  if (Array.isArray(cfg.comfyLoras) && cfg.comfyLoras.length) {
+    S.loraStack = cfg.comfyLoras.map(function (x) {
+      return { file: x.file, strength: x.strength != null ? x.strength : 1 };
+    });
+  } else if (cfg.comfyLora) {
+    S.loraStack = [{ file: cfg.comfyLora, strength: cfg.comfyLoraStrength != null ? cfg.comfyLoraStrength : 1 }];
+  } else {
+    S.loraStack = [];
   }
 }
 
-function baseName(p) { var s = String(p || ''); var i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\')); return i >= 0 ? s.slice(i + 1) : s; }
-
-function short(s, n) { return s.length > n ? s.slice(0, n) + '…' : s; }
-
-function renderCatbar() {
-  $('catbar').innerHTML = CATS.map(([id, label]) =>
-    '<button class="chip ' + (cat === id ? 'active' : '') + '" data-cat="' + id + '">' + label +
-    ' <span style="color:var(--dim)">' + state.library[id].length + '</span></button>').join('');
-  $('catbar').querySelectorAll('[data-cat]').forEach((b) => b.onclick = () => { cat = b.dataset.cat; renderCatbar(); renderLibrary(); });
-  $('libhint').textContent = state.config.libraryRoot;
-}
-
-function renderLibrary() {
-  const items = state.library[cat] || [];
-  const grid = $('libgrid');
-  if (!items.length) {
-    grid.innerHTML = '<div class="empty">这一类还是空的。点「新建条目」，写几句描述、拖几张图进来就行。</div>';
+async function loadState(keepSelection) {
+  var data = await api('/api/state');
+  if (data.error && !data.config) {
+    toast('加载状态失败: ' + data.error, true);
     return;
   }
-  grid.innerHTML = items.map((e) => {
-    const cover = e.images[0] || '';
-    const sub = e.tags.length ? e.tags.join(' · ') : (e.desc ? short(e.desc, 22) : (e.images.length ? e.images.length + ' 张参考图' : '没有参考图'));
-    return '<div class="card" data-id="' + esc(e.id) + '">' +
-      '<div class="thumb" style="' + (cover ? 'background-image:url(\'' + cover + '\')' : '') + '">' +
-      (cover ? '' : '<div class="empty" style="padding:36px 8px;font-size:11px">无图</div>') + '</div>' +
-      '<div class="meta"><div class="name">' + esc(e.name) + '</div><div class="sub">' + esc(sub) + '</div></div></div>';
-  }).join('');
-  grid.querySelectorAll('[data-id]').forEach((c) => c.onclick = () => {
-    editing = state.library[cat].find((e) => e.id === c.dataset.id);
-    openEditor();
-  });
+  S.state = data;
+  if (!S.genSize && data.config && data.config.size) S.genSize = data.config.size;
+  if (!keepSelection) syncLoraStackFromConfig();
+  ensureValidTab();
+  renderAll();
+  if (isComfy()) refreshComfyLive();
 }
 
-function fieldValue(key, raw) {
-  // outfitByContext 存的是对象，表单里显示成「睡前=睡衣, 刚睡醒=睡衣」
-  if (key === 'outfitByContext' && raw && typeof raw === 'object') {
-    return Object.entries(raw).map(([k, v]) => k + '=' + v).join(', ');
-  }
-  return raw || '';
-}
-
-function fieldRows(category, entry) {
-  const fields = FIELDS[category] || [['desc', '描述']];
-  return fields.map(([key, label]) =>
-    '<div class="row"><label>' + label + '</label>' +
-    (key === 'desc' || key === 'persona' || key === 'expressions'
-      ? '<textarea data-f="' + key + '">' + esc(fieldValue(key, entry[key])) + '</textarea>'
-      : '<input type="text" data-f="' + key + '" placeholder="' + (key === 'outfitByContext' ? '睡前=睡衣, 刚睡醒=睡衣' : '') + '" value="' + esc(fieldValue(key, entry[key])) + '">') +
-    '</div>').join('');
-}
-
-function openEditor() {
-  const e = editing;
-  const isNew = !e;
-  const overlay = document.createElement('div');
-  overlay.className = 'overlay';
-  overlay.innerHTML =
-    '<div class="dialog"><h2>' + (isNew ? '新建' : '编辑') + ' · ' + CATS.find(([id]) => id === cat)[1] + '</h2>' +
-    '<div class="row"><label>名字</label><input type="text" id="e-name" value="' + esc(e ? e.name : '') + '"></div>' +
-    '<div class="row"><label>别名</label><input type="text" id="e-aliases" placeholder="用逗号分隔，例如 小鱼, 鱼鱼" value="' + esc(e ? e.aliases.join('，') : '') + '"></div>' +
-    '<div class="row"><label>标签</label><input type="text" id="e-tags" placeholder="蓝发，猫耳" value="' + esc(e ? e.tags.join('，') : '') + '"></div>' +
-    fieldRows(cat, e || {}) +
-    (isNew
-      ? '<div class="row"><label>参考图</label><div><div class="drop" id="e-drop">把图片拖进来，或 <a href="#" id="e-pick">点这里选</a></div><div class="thumbs" id="e-thumbs" style="margin-top:8px"></div></div></div>'
-      : (e.loose ? '' : '<div class="row"><label>加参考图</label><div><div class="drop" id="e-drop">拖图片进来</div><div class="thumbs" id="e-thumbs" style="margin-top:8px">' +
-          e.images.map((u) => '<img src="' + u + '">').join('') + '</div></div></div>')) +
-    '<div class="foot">' +
-    (isNew ? '' : '<button class="ghost danger" id="e-del">删除</button>') +
-    '<button class="ghost" id="e-cancel">取消</button>' +
-    '<button class="primary" id="e-save">' + (isNew ? '创建' : '保存') + '</button></div></div>';
-
-  document.body.appendChild(overlay);
-  const close = () => overlay.remove();
-  overlay.addEventListener('click', (ev) => { if (ev.target === overlay) close(); });
-  $('e-cancel').onclick = close;
-
-  const picked = [];
-  const drop = $('e-drop');
-  const pickInput = document.createElement('input');
-  pickInput.type = 'file';
-  pickInput.accept = 'image/*';
-  pickInput.multiple = true;
-  pickInput.onchange = () => addFiles(pickInput.files);
-  if ($('e-pick')) $('e-pick').onclick = (ev) => { ev.preventDefault(); pickInput.click(); };
-  if (drop) {
-    drop.ondragover = (ev) => { ev.preventDefault(); drop.classList.add('hot'); };
-    drop.ondragleave = () => drop.classList.remove('hot');
-    drop.ondrop = (ev) => { ev.preventDefault(); drop.classList.remove('hot'); addFiles(ev.dataTransfer.files); };
-  }
-  function addFiles(files) {
-    for (const f of files) {
-      if (!f.type.startsWith('image/')) continue;
-      const reader = new FileReader();
-      reader.onload = () => {
-        picked.push({ name: f.name, dataUrl: reader.result });
-        const img = document.createElement('img');
-        img.src = reader.result;
-        $('e-thumbs').appendChild(img);
-      };
-      reader.readAsDataURL(f);
+function ensureValidTab() {
+  if (isComfy()) {
+    var valid = ['draw', 'library', 'loras', 'workflows', 'gallery'];
+    if (valid.indexOf(S.tab) === -1) S.tab = 'draw';
+  } else {
+    var validCloud = ['api', 'chars', 'try'];
+    if (validCloud.indexOf(S.tab) === -1) {
+      S.tab = (S.state.config && S.state.config.hasKey) ? 'try' : 'api';
     }
+    S.selectedCat = 'characters';
   }
-
-  $('e-save').onclick = async () => {
-    const patch = {};
-    overlay.querySelectorAll('[data-f]').forEach((el) => { patch[el.dataset.f] = el.value; });
-    patch.name = $('e-name').value.trim();
-    patch.aliases = $('e-aliases').value;
-    patch.tags = $('e-tags').value;
-    if (!patch.name) { alert('名字不能空'); return; }
-    $('e-save').disabled = true;
-    try {
-      if (isNew) {
-        await api('/api/library/add', { category: cat, name: patch.name, desc: patch.desc, persona: patch.persona,
-          expressions: patch.expressions, defaultOutfit: patch.defaultOutfit, outfitByContext: patch.outfitByContext,
-          aliases: patch.aliases, tags: patch.tags,
-          files: picked });
-      } else {
-        await api('/api/library/update', { category: cat, id: e.id, patch });
-        if (picked.length) await api('/api/library/upload', { category: cat, id: e.id, files: picked });
-      }
-      close();
-      await load();
-    } catch (err) {
-      alert('保存失败：' + err.message);
-      $('e-save').disabled = false;
-    }
-  };
-
-  const del = $('e-del');
-  if (del) del.onclick = async () => {
-    if (!confirm('把「' + e.name + '」挪进回收站？')) return;
-    await api('/api/library/remove', { category: cat, id: e.id });
-    close();
-    await load();
-  };
 }
 
-function renderKeywords() {
-  const p = state.presets;
-  $('kwbody').innerHTML = GROUPS.map(([g, label]) => {
-    const rows = (p[g] || []).map((it, i) =>
-      '<div class="kw-row" data-g="' + g + '" data-i="' + i + '">' +
-      '<input type="text" data-k="name" value="' + esc(it.name) + '">' +
-      (g === 'situations'
-        ? '<input type="text" data-k="desc" value="' + esc(it.desc || '') + '" placeholder="氛围描写；场景/服饰/光线在下面的行里">'
-        : '<input type="text" data-k="text" value="' + esc(it.text || '') + '">') +
-      '<button title="删掉">×</button></div>' +
-      (g === 'situations'
-        ? '<div class="kw-row" style="grid-template-columns:150px 1fr 32px;margin:-4px 0 8px 0" data-g="' + g + '" data-i="' + i + '">' +
-          '<span></span><div style="display:flex;gap:6px"><input type="text" data-k="scene" style="max-width:110px" placeholder="默认场景" value="' + esc(it.scene || '') + '">' +
-          '<input type="text" data-k="outfit" style="max-width:130px" placeholder="默认服饰" value="' + esc(it.outfit || '') + '">' +
-          '<input type="text" data-k="light" style="max-width:130px" placeholder="默认光线" value="' + esc(it.light || '') + '"></div><span></span></div>'
-        : '')).join('');
-    return '<div class="kw-group"><h3>' + label + ' <button class="ghost" style="padding:1px 8px;font-size:11px" data-add="' + g + '">加一条</button></h3>' + rows + '</div>';
+async function switchBackend(mode) {
+  var r = await postJson('/api/backend', { backend: mode });
+  if (!r.ok) return toast(r.error || '切换失败', true);
+  S.tab = '';
+  await loadState(false);
+  toast(mode === 'local' ? '已切换到本地 ComfyUI 工作台' : '已切换到简洁云端模式');
+}
+
+async function refreshComfyLive() {
+  if (!isComfy()) return;
+  var r = await api('/api/comfy/live');
+  S.comfyLive = r;
+  var badge = document.getElementById('comfyOnlineBadge');
+  var gpuEl = document.getElementById('comfyGpuText');
+  var fillEl = document.getElementById('vramFill');
+  var vramEl = document.getElementById('vramText');
+  var qEl = document.getElementById('comfyQueueText');
+  var resEl = document.getElementById('comfyArchResident');
+  if (!badge) return;
+  if (r.online) {
+    badge.textContent = '🟢 ComfyUI 在线' + (r.comfyVersion ? ' v' + r.comfyVersion : '');
+    badge.className = 'badge ok';
+    gpuEl.textContent = r.gpuName || 'GPU';
+    var total = r.vramTotal || 0;
+    var free = r.vramFree || 0;
+    var used = Math.max(0, total - free);
+    var pct = total > 0 ? Math.round((used / total) * 100) : 0;
+    fillEl.style.width = pct + '%';
+    var gb = function (b) { return (b / (1024 * 1024 * 1024)).toFixed(1) + 'G'; };
+    vramEl.textContent = total > 0 ? (gb(used) + ' / ' + gb(total) + ' (' + pct + '%)') : '-';
+    qEl.textContent = '队列: ' + (r.running || 0) + ' 运行 / ' + (r.pending || 0) + ' 等待';
+    if (r.residentArch) {
+      resEl.style.display = 'inline-block';
+      resEl.textContent = '常驻: ' + r.residentArch;
+    } else {
+      resEl.style.display = 'none';
+    }
+  } else {
+    badge.textContent = '🔴 ComfyUI 离线';
+    badge.className = 'badge err';
+    gpuEl.textContent = r.error || '未连接';
+    fillEl.style.width = '0%';
+    vramEl.textContent = '-';
+    qEl.textContent = '队列: -';
+    resEl.style.display = 'none';
+  }
+}
+
+async function comfyAction(url, okMsg) {
+  var r = await postJson(url, {});
+  if (!r.ok) return toast(r.error || '操作失败', true);
+  toast(okMsg);
+  setTimeout(refreshComfyLive, 600);
+}
+
+function renderAll() {
+  if (!S.state) return;
+  var cfg = S.state.config;
+  var comfy = isComfy();
+  document.getElementById('btnModeCloud').className = comfy ? '' : 'active';
+  document.getElementById('btnModeComfy').className = comfy ? 'active' : '';
+  document.getElementById('comfyLiveBar').style.display = comfy ? 'flex' : 'none';
+
+  var topBadge = document.getElementById('topStatusBadge');
+  if (comfy) {
+    topBadge.textContent = '本地 · ' + (cfg.comfyArch || 'anima').toUpperCase();
+    topBadge.className = 'badge arch-' + (cfg.comfyArch || 'anima');
+  } else {
+    topBadge.textContent = cfg.hasKey ? '云端 · Key 已就绪' : '云端 · 请先配置 Key';
+    topBadge.className = cfg.hasKey ? 'badge ok' : 'badge warn';
+  }
+
+  var nav = document.getElementById('tabsNav');
+  var tabs = comfy
+    ? [
+        { id: 'draw', label: '🎨 试画 & 重绘' },
+        { id: 'library', label: '👤 人设与 LoRA 绑定' },
+        { id: 'loras', label: '🧩 LoRA 浏览器' },
+        { id: 'workflows', label: '📜 工作流管理' },
+        { id: 'gallery', label: '🖼️ 历史画廊' }
+      ]
+    : [
+        { id: 'api', label: '🔑 API 设置' },
+        { id: 'chars', label: '👤 人设卡' },
+        { id: 'try', label: '✨ 试画与画廊' }
+      ];
+  nav.innerHTML = tabs.map(function (t) {
+    return '<button class="' + (S.tab === t.id ? 'active' : '') + '" onclick="setTab(\'' + t.id + '\')">' + t.label + '</button>';
   }).join('');
 
-  $('kwbody').querySelectorAll('[data-add]').forEach((b) => b.onclick = () => {
-    state.presets[b.dataset.add].push({ id: '', name: '新关键词', text: '', scene: '', outfit: '', light: '', desc: '', aliases: [] });
-    renderKeywords();
-  });
-  $('kwbody').querySelectorAll('.kw-row > button').forEach((b) => b.onclick = () => {
-    const row = b.parentElement;
-    state.presets[row.dataset.g].splice(Number(row.dataset.i), 1);
-    renderKeywords();
-  });
+  var main = document.getElementById('appMain');
+  if (!comfy) {
+    if (S.tab === 'api') main.innerHTML = renderCloudApi();
+    else if (S.tab === 'chars') main.innerHTML = renderLibraryTab(false);
+    else main.innerHTML = renderCloudTry();
+  } else {
+    if (S.tab === 'draw') main.innerHTML = renderComfyDraw();
+    else if (S.tab === 'library') main.innerHTML = renderLibraryTab(true);
+    else if (S.tab === 'loras') main.innerHTML = renderLorasTab();
+    else if (S.tab === 'workflows') main.innerHTML = renderWorkflowsTab();
+    else main.innerHTML = renderGalleryTab();
+  }
 }
 
-$('btn-save-kw').onclick = async () => {
-  const presets = JSON.parse(JSON.stringify(state.presets));
-  $('kwbody').querySelectorAll('.kw-row').forEach((row) => {
-    const g = row.dataset.g, i = Number(row.dataset.i);
-    if (!presets[g] || !presets[g][i]) return;
-    row.querySelectorAll('[data-k]').forEach((el) => { presets[g][i][el.dataset.k] = el.value; });
-  });
-  try {
-    await api('/api/presets/save', { presets });
-    await load();
-    $('btn-save-kw').textContent = '已保存';
-    setTimeout(() => ($('btn-save-kw').textContent = '保存词表'), 1200);
-  } catch (err) { alert('保存失败：' + err.message); }
-};
-
-function fillSelect(id, group, label) {
-  const sel = $(id);
-  sel.innerHTML = '<option value="">（不指定）</option>' + state.presets[group]
-    .map((p) => '<option value="' + esc(p.name) + '">' + esc(p.name) + '</option>').join('');
+function setTab(t) {
+  S.tab = t;
+  renderAll();
 }
 
-function fillChecks(id, list) {
-  $(id).innerHTML = list.length
-    ? list.map((e) => '<label><input type="checkbox" value="' + esc(e.name) + '">' + esc(e.name) + '</label>').join('')
-    : '<span style="color:var(--dim);font-size:12px">这一类还是空的</span>';
-  $(id).querySelectorAll('label').forEach((l) => {
-    const box = l.querySelector('input');
-    if (box) box.onchange = () => l.classList.toggle('on', box.checked);
-  });
+/* ── 云端 Tab 1: API 设置 ── */
+function renderCloudApi() {
+  var cfg = S.state.config;
+  var profiles = Array.isArray(cfg.profiles) ? cfg.profiles : [];
+  return '<div class="grid-2">' +
+    '<div class="card">' +
+      '<h3><span>🔑 云端生图接口配置</span><span class="badge ' + (cfg.hasKey ? 'ok' : 'warn') + '">' + (cfg.hasKey ? 'Key: ' + esc(cfg.cloudKeyMasked || '已配置') : '未设置 Key') + '</span></h3>' +
+      '<div class="field"><label>快速预设模板</label><div class="chip-group">' +
+        CLOUD_PRESETS.map(function (p, i) {
+          return '<span class="chip" onclick="applyCloudPreset(' + i + ')">' + esc(p.name) + '</span>';
+        }).join('') +
+      '</div></div>' +
+      '<div class="field"><label>接口风格 (requestStyle)</label>' +
+        '<select id="fReqStyle">' +
+          ['auto', 'openai', 'gemini', 'siliconflow', 'task65535'].map(function (s) {
+            return '<option value="' + s + '" ' + (cfg.requestStyle === s ? 'selected' : '') + '>' + s + '</option>';
+          }).join('') +
+        '</select></div>' +
+      '<div class="field"><label>接口地址 (endpoint)</label><input id="fEndpoint" value="' + esc(cfg.endpoint || '') + '" placeholder="https://..." /></div>' +
+      '<div class="field"><label>模型名称 (model)</label><input id="fModel" value="' + esc(cfg.model || '') + '" placeholder="gemini-2.5-flash-image-preview" /></div>' +
+      '<div class="field"><label>参考图模式 (refMode)</label>' +
+        '<select id="fRefMode">' +
+          ['auto', 'edits', 'json', 'none'].map(function (m) {
+            return '<option value="' + m + '" ' + (cfg.refMode === m ? 'selected' : '') + '>' + m + '</option>';
+          }).join('') +
+        '</select></div>' +
+      '<div class="field"><label>API Key（留空表示保持当前已保存的 Key）</label>' +
+        '<input id="fApiKey" type="password" value="" placeholder="' + (cfg.hasKey ? '已保存 (' + esc(cfg.cloudKeyMasked) + ')，输入新 Key 可覆盖' : '填入 sk-... 或 AIza...') + '" /></div>' +
+      '<div class="row">' +
+        '<button class="primary" onclick="saveCloudConfig()">💾 保存配置</button>' +
+        '<button onclick="testCloudConn()">🔌 测试连接</button>' +
+      '</div>' +
+      '<div id="cloudTestRes" class="muted" style="margin-top:10px;"></div>' +
+    '</div>' +
+    '<div class="card">' +
+      '<h3><span>📁 配置方案 (Profiles)</span><span class="badge">' + esc(cfg.activeProfile || '默认') + '</span></h3>' +
+      '<p class="muted">可以把常用的中转站/模型存成方案，随时一键切换。</p>' +
+      '<div class="field"><label>保存当前配置为方案</label>' +
+        '<div class="row"><input id="fNewProfile" placeholder="例如：中转站-Gemini" style="flex:1;" /><button onclick="saveProfileName()">保存方案</button></div>' +
+      '</div>' +
+      '<div class="field"><label>已有方案</label>' +
+        (profiles.length ? profiles.map(function (p) {
+          var active = p.active || cfg.activeProfile === p.name;
+          var modelName = (p.profile && p.profile.model) || '-';
+          return '<div class="char-item ' + (active ? 'active' : '') + '" style="margin-bottom:6px; justify-content:space-between;">' +
+            '<div><strong>' + esc(p.name) + '</strong> <span class="muted">(' + esc(modelName) + ')</span></div>' +
+            '<div class="row">' +
+              (active ? '<span class="badge ok">当前</span>' : '<button class="sm" onclick="switchProfile(\'' + esc(p.name) + '\')">切换</button>') +
+              '<button class="sm danger" onclick="removeProfile(\'' + esc(p.name) + '\')">删除</button>' +
+            '</div></div>';
+        }).join('') : '<div class="muted">暂无保存的方案</div>') +
+      '</div>' +
+    '</div>' +
+  '</div>';
 }
 
-function checked(id) {
-  return [...$(id).querySelectorAll('input:checked')].map((i) => i.value);
-}
-
-function renderTry() {
-  fillSelect('t-situation', 'situations');
-  fillSelect('t-expression', 'expressions');
-  fillSelect('t-pose', 'poses');
-  fillSelect('t-shot', 'shots');
-  fillSelect('t-light', 'lights');
-  const scenes = state.library.scenes;
-  $('t-scene').innerHTML = '<option value="">（不指定）</option>' + scenes.map((e) => '<option value="' + esc(e.name) + '">' + esc(e.name) + '</option>').join('');
-  fillChecks('t-characters', state.library.characters);
-  fillChecks('t-outfits', state.library.outfits);
-  fillChecks('t-props', state.library.props);
-  $('t-size').value = state.config.size;
-  renderSizePresets();
-  restoreParams();
-  // 表单改动随手记下来，下次打开还在
-  document.querySelectorAll('#tab-try input, #tab-try textarea, #tab-try select').forEach((el) => {
-    el.addEventListener('change', saveParams);
-    if (el.tagName === 'TEXTAREA' || el.type === 'text') el.addEventListener('blur', saveParams);
-  });
-}
-
-const SIZE_PRESETS = [
-  ['方图 1024×1024', '1024x1024'],
-  ['头像 768×768', '768x768'],
-  ['小横屏 1280×720', '1280x720'],
-  ['横屏 1920×1080', '1920x1080'],
-  ['大横屏 2560×1440', '2560x1440'],
-  ['手机壁纸 1080×1920', '1080x1920'],
-  ['宽屏 21:9', '2560x1080'],
-];
-
-/**
- * 价格倍率：火山方舟这类接口是按输出 token 计费，token ≈ 像素数 / 256，
- * 所以「相对 1024×1024 的倍数」就约等于「相对价格」。只做提示，不参与请求。
- */
-function sizeCostLabel(size) {
-  const m = String(size).split('x').map(Number);
-  if (m.length !== 2 || !m[0] || !m[1]) return '';
-  const r = (m[0] * m[1]) / (1024 * 1024);
-  const txt = r >= 1 ? String(Math.round(r * 10) / 10) : String(Math.round(r * 100) / 100);
-  return '（' + txt + '×）';
-}
-
-function renderSizePresets() {
-  const box = $('t-sizes');
-  if (!box) return;
-  box.innerHTML = SIZE_PRESETS.map(([label, value]) =>
-    '<button type="button" class="ghost sizechip" data-size="' + value + '" title="相对 1024×1024 的价格倍率" style="font-size:12px;padding:4px 10px">'
-      + esc(label + sizeCostLabel(value)) + '</button>'
-  ).join('');
-  box.querySelectorAll('[data-size]').forEach((b) => {
-    b.onclick = () => { $('t-size').value = b.dataset.size; saveParams(); };
-  });
-}
-
-/** 生成页的表单参数存一份到浏览器，下次打开还在。 */
-const PARAMS_KEY = 'imggen-try-params';
-function currentParams() {
-  return {
-    prompt: $('t-prompt').value,
-    situation: $('t-situation').value,
-    expression: $('t-expression').value,
-    pose: $('t-pose').value,
-    shot: $('t-shot').value,
-    light: $('t-light').value,
-    scene: $('t-scene').value,
-    size: $('t-size').value,
-    count: $('t-count').value,
-    characters: checked('t-characters'),
-    outfits: checked('t-outfits'),
-    props: checked('t-props'),
-  };
-}
-function saveParams() {
-  try { localStorage.setItem(PARAMS_KEY, JSON.stringify(currentParams())); } catch {}
-}
-function restoreParams() {
-  let p = null;
-  try { p = JSON.parse(localStorage.getItem(PARAMS_KEY) || 'null'); } catch {}
+function applyCloudPreset(idx) {
+  var p = CLOUD_PRESETS[idx];
   if (!p) return;
-  if (typeof p.prompt === 'string') $('t-prompt').value = p.prompt;
-  for (const k of ['situation', 'expression', 'pose', 'shot', 'light', 'scene']) {
-    const el = $('t-' + k);
-    if (el && typeof p[k] === 'string' && [...el.options].some((o) => o.value === p[k])) el.value = p[k];
-  }
-  if (p.size) $('t-size').value = p.size;
-  if (p.count) $('t-count').value = p.count;
-  for (const [k, id] of [['characters', 't-characters'], ['outfits', 't-outfits'], ['props', 't-props']]) {
-    const want = new Set(Array.isArray(p[k]) ? p[k] : []);
-    document.querySelectorAll('#' + id + ' input[type=checkbox]').forEach((cb) => { cb.checked = want.has(cb.value); });
-  }
+  document.getElementById('fReqStyle').value = p.style;
+  document.getElementById('fEndpoint').value = p.endpoint;
+  document.getElementById('fModel').value = p.model;
+  document.getElementById('fRefMode').value = p.refMode;
+  toast('已填入预设: ' + p.name);
 }
 
-let generating = null;   // { ctrl, t0, timer }
-let lastResult = null;   // 上一次成功的结果，供「再画一张 / 存库」用
-
-function stopTimer() {
-  if (generating) { clearInterval(generating.timer); generating = null; }
-  const c = $('btn-cancel');
-  if (c) c.hidden = true;
+async function saveCloudConfig() {
+  var patch = {
+    requestStyle: document.getElementById('fReqStyle').value,
+    endpoint: document.getElementById('fEndpoint').value.trim(),
+    model: document.getElementById('fModel').value.trim(),
+    refMode: document.getElementById('fRefMode').value
+  };
+  var key = document.getElementById('fApiKey').value.trim();
+  var targetProfile = (S.state && S.state.config && S.state.config.activeProfile) || '云端默认';
+  var r = await postJson('/api/backend', { backend: 'cloud', saveProfile: targetProfile, profilePatch: patch, apiKey: key || undefined });
+  if (!r.ok) return toast(r.error || '保存失败', true);
+  if (key) await postJson('/api/secret', { key: key });
+  toast('云端配置已保存');
+  await loadState(true);
 }
 
-async function doGenerate() {
-  if (generating) return;               // 防连点
-  const prompt = $('t-prompt').value.trim();
-  if (!prompt) { alert('先写点什么画面'); return; }
-  saveParams();
-
-  const btn = $('btn-gen');
-  const cancel = $('btn-cancel');
-  btn.disabled = true;
-  if (cancel) cancel.hidden = false;
-  $('genmsg').className = 'msg';
-  $('genmsg').textContent = '生成中… 0 秒';
-  $('genout').innerHTML = '';
-  $('genprompt').innerHTML = '';
-
-  const ctrl = new AbortController();
-  const t0 = Date.now();
-  generating = { ctrl, t0, timer: setInterval(() => {
-    const s = Math.round((Date.now() - t0) / 1000);
-    $('genmsg').textContent = '生成中… ' + s + ' 秒';
-  }, 1000) };
-
-  try {
-    const r = await api('/api/generate', {
-      prompt,
-      situation: $('t-situation').value,
-      expression: $('t-expression').value,
-      pose: $('t-pose').value,
-      shot: $('t-shot').value,
-      light: $('t-light').value,
-      characters: checked('t-characters'),
-      outfits: checked('t-outfits'),
-      scene: $('t-scene').value,
-      props: checked('t-props'),
-      size: $('t-size').value.trim(),
-      count: Number($('t-count').value) || 1,
-    }, ctrl.signal);
-    stopTimer();
-    const secs = ((Date.now() - t0) / 1000).toFixed(1);
-    if (!r.ok) {
-      $('genmsg').className = 'msg err';
-      $('genmsg').textContent = r.message || '生成失败';
-      return;
-    }
-    lastResult = r;
-    $('genmsg').className = 'msg ok';
-    $('genmsg').textContent = (r.message || '完成') + '（用时 ' + secs + ' 秒）';
-    renderResult(r);
-  } catch (e) {
-    stopTimer();
-    const aborted = e && (e.name === 'AbortError' || /abort/i.test(String(e.message || '')));
-    $('genmsg').className = aborted ? 'msg' : 'msg err';
-    $('genmsg').textContent = aborted ? '已取消（服务端那边可能还在跑，图会存下来）' : ('出错了：' + (e.message || e));
-  } finally {
-    btn.disabled = false;
-    const c = $('btn-cancel');
-    if (c) c.hidden = true;
-  }
-}
-
-function renderResult(r) {
-  const imgs = r.images || [];
-  const acts = '<div class="bar" style="margin-top:8px;gap:8px">' +
-    '<button class="ghost" id="btn-again">再画一张</button>' +
-    '<button class="ghost" id="btn-savelib">存进参考库</button>' +
-    (imgs[0] ? '<button class="ghost" id="btn-copypath">复制路径</button>' : '') +
-    '</div>';
-  $('genout').innerHTML = '<div class="grid" style="margin-top:12px">' +
-    imgs.map((img, i) =>
-      '<div class="card" style="cursor:default"><div class="thumb" style="background-image:url(\'' + img.dataUrl + '\')"></div>' +
-      '<div class="meta"><div class="sub">' + esc(img.name) + '</div>' +
-      '<a class="sub" style="color:var(--accent);cursor:pointer" data-dl="' + i + '">下载</a></div></div>'
-    ).join('') + '</div>' + acts +
-    (r.prompt ? '<details style="margin-top:12px"><summary style="cursor:pointer;color:var(--dim);font-size:12px">看实际发出去的提示词</summary><pre style="white-space:pre-wrap;font-size:12px;margin-top:8px">' + esc(r.prompt) + '</pre></details>' : '');
-
-  $('genout').querySelectorAll('[data-dl]').forEach((a) => {
-    a.onclick = () => {
-      const img = imgs[Number(a.dataset.dl)];
-      const link = document.createElement('a');
-      link.href = img.dataUrl;
-      link.download = img.name || 'imggen.png';
-      link.click();
-    };
+async function testCloudConn() {
+  var box = document.getElementById('cloudTestRes');
+  box.textContent = '正在测试连接...';
+  var r = await postJson('/api/cloud/test', {
+    requestStyle: document.getElementById('fReqStyle').value,
+    endpoint: document.getElementById('fEndpoint').value.trim(),
+    model: document.getElementById('fModel').value.trim(),
+    refMode: document.getElementById('fRefMode').value,
+    key: document.getElementById('fApiKey').value.trim() || undefined
   });
-  const again = $('btn-again');
-  if (again) again.onclick = () => doGenerate();
-  const copypath = $('btn-copypath');
-  if (copypath) copypath.onclick = async () => {
-    const dir = (state.config.saveDir || '').replace(/[\\/]+$/, '');
-    const text = imgs.map((i) => dir + '\\' + i.name).join('\n');
-    try { await navigator.clipboard.writeText(text); copypath.textContent = '已复制'; }
-    catch { window.prompt('复制这个路径：', text); }
-    setTimeout(() => { copypath.textContent = '复制路径'; }, 1500);
+  box.textContent = (r.ok ? '✅ ' : '❌ ') + (r.detail || r.error || '');
+  box.style.color = r.ok ? 'var(--ok)' : 'var(--err)';
+}
+
+async function saveProfileName() {
+  var name = document.getElementById('fNewProfile').value.trim();
+  if (!name) return toast('请先输入方案名', true);
+  var patch = {
+    requestStyle: document.getElementById('fReqStyle').value,
+    endpoint: document.getElementById('fEndpoint').value.trim(),
+    model: document.getElementById('fModel').value.trim(),
+    refMode: document.getElementById('fRefMode').value
   };
-  const savelib = $('btn-savelib');
-  if (savelib) savelib.onclick = () => openSaveToLibrary(imgs[0]);
+  var key = document.getElementById('fApiKey').value.trim();
+  var r = await postJson('/api/backend', { backend: 'cloud', saveProfile: name, profilePatch: patch, apiKey: key || undefined });
+  if (!r.ok) return toast(r.error || '保存方案失败', true);
+  if (key) await postJson('/api/secret', { key: key });
+  toast('已保存方案: ' + name);
+  await loadState(true);
 }
 
-/** 把刚生成的图直接建成参考库条目。 */
-function openSaveToLibrary(img) {
-  if (!img) return;
-  const overlay = document.createElement('div');
-  overlay.className = 'overlay';
-  overlay.innerHTML =
-    '<div class="dialog"><h2>存进参考库</h2>' +
-    '<div class="row"><label>分类</label><select id="sl-cat">' +
-      [['characters', '人物'], ['outfits', '服饰'], ['scenes', '场景'], ['props', '道具']]
-        .map(([v, l]) => '<option value="' + v + '">' + l + '</option>').join('') +
-    '</select></div>' +
-    '<div class="row"><label>名字</label><input type="text" id="sl-name" placeholder="例如 白色围裙装"></div>' +
-    '<div class="row"><label>说明</label><textarea id="sl-desc" placeholder="只写长相或设计，不写表情和姿势"></textarea></div>' +
-    '<div class="foot"><button class="ghost" id="sl-cancel">取消</button><button class="primary" id="sl-save">保存</button></div></div>';
-  document.body.appendChild(overlay);
-  const close = () => overlay.remove();
-  overlay.addEventListener('click', (ev) => { if (ev.target === overlay) close(); });
-  $('sl-cancel').onclick = close;
-  $('sl-save').onclick = async () => {
-    const name = $('sl-name').value.trim();
-    if (!name) { alert('起个名字'); return; }
-    $('sl-save').disabled = true;
-    try {
-      await api('/api/library/add', {
-        category: $('sl-cat').value,
-        name,
-        desc: $('sl-desc').value.trim(),
-        files: [{ name: img.name || '生成.png', dataUrl: img.dataUrl }],
-      });
-      close();
-      await load();
-      $('genmsg').className = 'msg ok';
-      $('genmsg').textContent = '已存进参考库：' + name;
-    } catch (e) {
-      alert('保存失败：' + e.message);
-      $('sl-save').disabled = false;
-    }
+async function switchProfile(name) {
+  var r = await postJson('/api/backend', { profile: name });
+  if (!r.ok) return toast(r.error || '切换失败', true);
+  toast('已切换到: ' + name);
+  await loadState(false);
+}
+
+async function removeProfile(name) {
+  var r = await postJson('/api/backend', { removeProfile: name });
+  if (!r.ok) return toast(r.error || '删除失败', true);
+  toast('已删除方案: ' + name);
+  await loadState(true);
+}
+
+/* ── 云端 Tab 3: 试画与画廊 ── */
+function renderCloudTry() {
+  var chars = S.state.library.characters || [];
+  var sizes = ['1024x1024', '1024x1536', '1536x1024', '1280x720', '720x1280'];
+  return '<div class="grid-2">' +
+    '<div class="card">' +
+      '<h3>✨ 简单试画</h3>' +
+      '<div class="field"><label>画面描述</label>' +
+        '<textarea id="cloudPrompt" oninput="S.genPrompt=this.value" placeholder="描述你想画的画面，例如：在阳光洒进来的窗边喝下午茶...">' + esc(S.genPrompt) + '</textarea>' +
+      '</div>' +
+      '<div class="field"><label>带入人设参考图（可多选）</label><div class="chip-group">' +
+        (chars.length ? chars.map(function (c) {
+          var on = !!S.genChars[c.name];
+          return '<span class="chip ' + (on ? 'active' : '') + '" onclick="toggleCharRef(\'' + esc(c.name) + '\')">' + esc(c.name) + '</span>';
+        }).join('') : '<span class="muted">还没有人设卡，可先去「人设卡」页上传</span>') +
+      '</div></div>' +
+      '<div class="field"><label>画幅尺寸</label><div class="chip-group">' +
+        sizes.map(function (sz) {
+          return '<span class="chip ' + (S.genSize === sz ? 'active' : '') + '" onclick="S.genSize=\'' + sz + '\';renderAll();">' + sz + '</span>';
+        }).join('') +
+      '</div></div>' +
+      '<button class="primary" ' + (S.generating ? 'disabled' : '') + ' onclick="runCloudGenerate()">' + (S.generating ? '⏳ 正在绘制...' : '🎨 开始生图') + '</button>' +
+    '</div>' +
+    '<div class="card">' +
+      '<h3>🖼️ 最新出图</h3>' +
+      (S.genImages.length ? '<div class="img-grid">' + S.genImages.map(function (img) {
+        return '<div class="img-tile"><img src="' + esc(img.dataUrl || img.url) + '" onclick="openModal(this.src, \'' + esc(img.name) + '\')" /><div class="actions"><a href="' + esc(img.dataUrl || img.url) + '" download="' + esc(img.name || 'image.png') + '"><button class="sm">下载</button></a></div></div>';
+      }).join('') + '</div>' : '<div class="muted">生成结果会显示在这里</div>') +
+    '</div>' +
+  '</div>' +
+  renderGalleryTab();
+}
+
+function toggleCharRef(name) {
+  S.genChars[name] = !S.genChars[name];
+  renderAll();
+}
+
+async function runCloudGenerate() {
+  var prompt = (S.genPrompt || '').trim();
+  if (!prompt) return toast('请先输入画面描述', true);
+  S.generating = true; renderAll();
+  var picked = Object.keys(S.genChars).filter(function (k) { return S.genChars[k]; });
+  var r = await postJson('/api/generate', { prompt: prompt, characters: picked, size: S.genSize || undefined });
+  S.generating = false;
+  if (!r.ok) { renderAll(); return toast(r.error || '生图失败', true); }
+  S.genImages = r.images || [];
+  toast('出图完成！');
+  await loadState(true);
+}
+
+/* ── 共享：人设卡（云端只看 characters；本地支持 4 分类 + LoRA 绑定） ── */
+function getCurrentList() {
+  return (S.state && S.state.library && S.state.library[S.selectedCat]) || [];
+}
+
+function findSelectedEntry() {
+  var list = getCurrentList();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === S.selectedId) return list[i];
+  }
+  return null;
+}
+
+function renderLibraryTab(allowAllCats) {
+  var list = getCurrentList();
+  var entry = findSelectedEntry();
+  var isNew = S.selectedId === '__new__';
+  var cfg = S.state.config;
+  var loras = cfg.comfyLorasList || [];
+
+  var catBar = allowAllCats ? '<div class="chip-group" style="margin-bottom:12px;">' +
+    [['characters','👤 人物'],['outfits','👗 服装'],['scenes','🏞️ 场景'],['props','🎒 道具']].map(function (c) {
+      return '<span class="chip ' + (S.selectedCat === c[0] ? 'active' : '') + '" onclick="S.selectedCat=\'' + c[0] + '\';S.selectedId=\'\';renderAll();">' + c[1] + '</span>';
+    }).join('') + '</div>' : '';
+
+  var editorHtml = '<div class="card"><div class="muted">在左侧选择一张人设卡，或点击「+ 新建」</div></div>';
+  if (entry || isNew) {
+    var e = entry || { name: '', aliases: [], desc: '', persona: '', expressions: '', defaultOutfit: '', tags: [], images: [], cover: '', loras: {} };
+    var eloras = e.loras || {};
+    editorHtml = '<div class="card">' +
+      '<h3><span>' + (isNew ? '✨ 新建条目' : '✏️ 编辑：' + esc(e.name)) + '</span>' +
+      (!isNew ? '<button class="sm danger" onclick="deleteEntry()">🗑️ 移入回收站</button>' : '') + '</h3>' +
+      (!isNew ? '<div class="field"><label>参考图（点击放大，可设封面或删单张）</label>' +
+        '<div class="img-grid" style="margin-bottom:10px;">' +
+          (e.images || []).map(function (url, idx) {
+            var fname = (e.imageNames && e.imageNames[idx]) || '';
+            var isCover = fname && fname === e.cover;
+            return '<div class="img-tile">' +
+              '<img src="' + esc(url) + '" onclick="openModal(\'' + esc(url) + '\', \'' + esc(fname) + '\')" />' +
+              '<div class="actions">' +
+                '<button class="sm" onclick="setCover(\'' + esc(fname) + '\')">' + (isCover ? '⭐封面' : '设封面') + '</button>' +
+                '<button class="sm danger" onclick="removeEntryImage(\'' + esc(fname) + '\')">删</button>' +
+              '</div></div>';
+          }).join('') +
+        '</div>' +
+        '<div class="dropzone" onclick="document.getElementById(\'entryFileIn\').click()">📁 点击或拖拽追加参考图<input id="entryFileIn" type="file" accept="image/*" multiple style="display:none" onchange="uploadEntryFiles(this.files)" /></div>' +
+      '</div>' : '<div class="field"><label>初始参考图（可选）</label><input id="newEntryFiles" type="file" accept="image/*" multiple /></div>') +
+      '<div class="grid-2">' +
+        '<div class="field"><label>名称 *</label><input id="edName" value="' + esc(e.name) + '" /></div>' +
+        '<div class="field"><label>别名（逗号分隔）</label><input id="edAliases" value="' + esc((e.aliases || []).join('，')) + '" /></div>' +
+      '</div>' +
+      '<div class="field"><label>外貌/视觉描述</label><textarea id="edDesc">' + esc(e.desc || '') + '</textarea></div>' +
+      (S.selectedCat === 'characters' ? '<div class="grid-2">' +
+        '<div class="field"><label>性格/人设</label><input id="edPersona" value="' + esc(e.persona || '') + '" /></div>' +
+        '<div class="field"><label>默认服装</label><input id="edOutfit" value="' + esc(e.defaultOutfit || '') + '" /></div>' +
+      '</div><div class="field"><label>常用表情/神态</label><input id="edExpr" value="' + esc(e.expressions || '') + '" /></div>' : '') +
+      '<div class="field"><label>标签（逗号分隔）</label><input id="edTags" value="' + esc((e.tags || []).join('，')) + '" /></div>' +
+      (allowAllCats && S.selectedCat === 'characters' ? '<div class="card" style="background:#12151c; margin-top:10px;">' +
+        '<h3>🧩 各架构专属 LoRA 绑定</h3>' +
+        '<div class="grid-2">' +
+          ['anima', 'krea2', 'moss'].map(function (arch) {
+            var boundFile = (eloras[arch] && eloras[arch].file) || '';
+            return '<div class="field"><label>' + arch.toUpperCase() + ' LoRA</label>' +
+              '<select id="edLora_' + arch + '">' +
+                '<option value="">（不绑定）</option>' +
+                loras.map(function (l) {
+                  return '<option value="' + esc(l) + '" ' + (boundFile === l ? 'selected' : '') + '>' + esc(l) + '</option>';
+                }).join('') +
+              '</select></div>';
+          }).join('') +
+          '<div class="field"><label>绑定强度 (strength)</label><input id="edLoraStrength" type="number" step="0.05" min="0" max="2" value="' + esc((eloras.moss && eloras.moss.strength) || (eloras.anima && eloras.anima.strength) || (eloras.krea2 && eloras.krea2.strength) || 1) + '" /></div>' +
+        '</div></div>' : '') +
+      '<button class="primary" onclick="saveEntry(' + isNew + ')">💾 ' + (isNew ? '创建' : '保存修改') + '</button>' +
+    '</div>';
+  }
+
+  return catBar + '<div class="grid-sidebar">' +
+    '<div class="card">' +
+      '<h3><span>条目列表 (' + list.length + ')</span><button class="sm primary" onclick="S.selectedId=\'__new__\';renderAll();">+ 新建</button></h3>' +
+      '<div class="char-list">' +
+        (list.length ? list.map(function (item) {
+          var ci = (item.imageNames || []).indexOf(item.cover);
+          var thumb = (ci >= 0 && item.images ? item.images[ci] : (item.images && item.images[0])) || '';
+          return '<div class="char-item ' + (S.selectedId === item.id ? 'active' : '') + '" onclick="S.selectedId=\'' + esc(item.id) + '\';renderAll();">' +
+            (thumb ? '<img class="char-thumb" src="' + esc(thumb) + '" />' : '<div class="char-thumb"></div>') +
+            '<div style="min-width:0;flex:1;"><div style="font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(item.name) + '</div>' +
+            '<div class="muted" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(item.desc || '暂无描述') + '</div></div></div>';
+        }).join('') : '<div class="muted">暂无条目</div>') +
+      '</div>' +
+    '</div>' +
+    '<div>' + editorHtml + '</div>' +
+  '</div>';
+}
+
+function readFilesAsDataUrls(fileList) {
+  return Promise.all(Array.from(fileList || []).map(function (f) {
+    return new Promise(function (resolve) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve({ name: f.name, dataUrl: fr.result }); };
+      fr.readAsDataURL(f);
+    });
+  }));
+}
+
+async function saveEntry(isNew) {
+  var name = document.getElementById('edName').value.trim();
+  if (!name) return toast('名称不能为空', true);
+  var patch = {
+    name: name,
+    aliases: document.getElementById('edAliases').value,
+    desc: document.getElementById('edDesc').value,
+    tags: document.getElementById('edTags').value
   };
+  if (S.selectedCat === 'characters') {
+    patch.persona = document.getElementById('edPersona').value;
+    patch.defaultOutfit = document.getElementById('edOutfit').value;
+    patch.expressions = document.getElementById('edExpr').value;
+  }
+  var elAnima = document.getElementById('edLora_anima');
+  if (elAnima) {
+    var st = parseFloat(document.getElementById('edLoraStrength').value) || 1;
+    var fA = elAnima.value.trim();
+    var fK = document.getElementById('edLora_krea2').value.trim();
+    var fM = document.getElementById('edLora_moss').value.trim();
+    patch.loras = {
+      anima: fA ? { file: fA, strength: st } : undefined,
+      krea2: fK ? { file: fK, strength: st } : undefined,
+      moss: fM ? { file: fM, strength: st } : undefined
+    };
+  }
+  if (isNew) {
+    var fin = document.getElementById('newEntryFiles');
+    var files = fin ? await readFilesAsDataUrls(fin.files) : [];
+    var r = await postJson('/api/library/add', Object.assign({ category: S.selectedCat, files: files }, patch));
+    if (!r.ok) return toast(r.error || '创建失败', true);
+    S.selectedId = r.id || name;
+    toast('已创建: ' + name);
+  } else {
+    var r2 = await postJson('/api/library/update', { category: S.selectedCat, id: S.selectedId, patch: patch });
+    if (!r2.ok) return toast(r2.error || '保存失败', true);
+    toast('已保存: ' + name);
+  }
+  await loadState(true);
 }
 
-$('btn-gen').onclick = doGenerate;
-$('btn-cancel').onclick = () => {
-  if (!generating) return;
-  generating.ctrl.abort();
-  stopTimer();
-};
-document.addEventListener('keydown', (ev) => {
-  if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
-    if (!$('tab-try') || $('tab-try').hidden) return;
-    ev.preventDefault();
-    doGenerate();
-  }
-});
-
-function renderOutputs() {
-  const list = state.outputs || [];
-  $('outhint').textContent = state.config.saveDir + '（共 ' + list.length + ' 张，这里只显示最近 60 张）';
-  $('outgrid').innerHTML = list.length
-    ? list.map((o) => '<div class="card" style="cursor:default"><div class="thumb" style="background-image:url(\'' + o.url + '\')"></div>' +
-        '<div class="meta"><div class="sub">' + esc(o.name) + '</div></div></div>').join('')
-    : '<div class="empty">还没有生成过图。</div>';
+async function uploadEntryFiles(fileList) {
+  var files = await readFilesAsDataUrls(fileList);
+  if (!files.length) return;
+  var r = await postJson('/api/library/upload', { category: S.selectedCat, id: S.selectedId, files: files });
+  if (!r.ok) return toast(r.error || '上传失败', true);
+  toast('已上传 ' + (r.added ? r.added.length : files.length) + ' 张图片');
+  await loadState(true);
 }
 
-async function loadSecret() {
-  try {
-    const s = await api('/api/secret');
-    $('s-status').textContent = s.set
-      ? '已保存：' + s.masked
-      : (s.fromEnv ? '未在本页保存；正在用环境变量里的密钥' : '还没配密钥');
-  } catch (e) {
-    $('s-status').textContent = '读不到：' + e.message;
+async function setCover(fname) {
+  var r = await postJson('/api/library/update', { category: S.selectedCat, id: S.selectedId, patch: { cover: fname } });
+  if (!r.ok) return toast(r.error || '设置封面失败', true);
+  toast('已设为封面');
+  await loadState(true);
+}
+
+async function removeEntryImage(fname) {
+  var r = await postJson('/api/library/image/remove', { category: S.selectedCat, id: S.selectedId, file: fname });
+  if (!r.ok) return toast(r.error || '删除图片失败', true);
+  toast('已删除图片');
+  await loadState(true);
+}
+
+async function deleteEntry() {
+  if (!confirm('确定把该条目移入回收站吗？')) return;
+  var r = await postJson('/api/library/remove', { category: S.selectedCat, id: S.selectedId });
+  if (!r.ok) return toast(r.error || '删除失败', true);
+  S.selectedId = '';
+  toast('已移入回收站');
+  await loadState(true);
+}
+
+/* ── 本地 ComfyUI Tab 1: 试画 & 重绘 ── */
+function renderComfyDraw() {
+  var cfg = S.state.config;
+  var arch = cfg.comfyArch || 'anima';
+  var wfs = cfg.comfyWorkflows || [];
+  var wfArchs = cfg.comfyWorkflowArchs || {};
+  var matchedWfs = wfs.filter(function (w) { return !wfArchs[w] || wfArchs[w] === 'unknown' || wfArchs[w] === arch; });
+  var loras = cfg.comfyLorasList || [];
+  var chars = S.state.library.characters || [];
+  var outputs = S.state.outputs || [];
+
+  return '<div class="grid-2">' +
+    '<div class="card">' +
+      '<h3><span>🎨 本地 ComfyUI 工作台</span>' +
+        '<div class="chip-group">' +
+          '<span class="chip ' + (S.genMode === 'txt2img' ? 'active' : '') + '" onclick="S.genMode=\'txt2img\';renderAll();">文生图</span>' +
+          '<span class="chip ' + (S.genMode === 'img2img' ? 'active' : '') + '" onclick="S.genMode=\'img2img\';renderAll();">图生图重绘</span>' +
+        '</div>' +
+      '</h3>' +
+      '<div class="field"><label>生图架构 (Arch)</label><div class="chip-group">' +
+        ['anima', 'krea2', 'moss'].map(function (a) {
+          return '<span class="chip ' + (arch === a ? 'active' : '') + '" onclick="setComfyArch(\'' + a + '\')">' + a.toUpperCase() + '</span>';
+        }).join('') +
+      '</div></div>' +
+      '<div class="field"><label>工作流模板（已按当前架构筛选）</label>' +
+        '<select id="cfWorkflow" onchange="setComfyWorkflow(this.value)">' +
+          '<option value="">（内置默认工作流）</option>' +
+          matchedWfs.map(function (w) {
+            return '<option value="' + esc(w) + '" ' + (cfg.comfyWorkflow === w ? 'selected' : '') + '>[' + esc(wfArchs[w] || '?') + '] ' + esc(w) + '</option>';
+          }).join('') +
+        '</select></div>' +
+      '<div class="field"><label>多 LoRA 叠加栈</label>' +
+        S.loraStack.map(function (item, idx) {
+          return '<div class="lora-stack-item">' +
+            '<select onchange="updateStackItem(' + idx + ', this.value, null)">' +
+              loras.map(function (l) {
+                return '<option value="' + esc(l) + '" ' + (item.file === l ? 'selected' : '') + '>' + esc(l) + '</option>';
+              }).join('') +
+            '</select>' +
+            '<input type="range" min="0" max="1.5" step="0.05" value="' + item.strength + '" oninput="updateStackItem(' + idx + ', null, this.value)" />' +
+            '<span class="muted" style="text-align:right;">' + Number(item.strength).toFixed(2) + '</span>' +
+            '<button class="sm danger" onclick="removeStackItem(' + idx + ')">✕</button>' +
+          '</div>';
+        }).join('') +
+        '<div class="row">' +
+          '<button class="sm" onclick="addStackItem()">+ 添加 LoRA</button>' +
+          '<button class="sm" onclick="saveLoraStack()">💾 应用到配置</button>' +
+        '</div>' +
+      '</div>' +
+      (S.genMode === 'img2img' ? '<div class="card" style="background:#12151c;">' +
+        '<div class="field"><label>待重绘底图（从历史输出选）</label>' +
+          '<select id="cfRedrawFile" onchange="S.redrawFile=this.value">' +
+            '<option value="">-- 选择一张图片 --</option>' +
+            outputs.map(function (o) {
+              return '<option value="' + esc(o.path) + '" ' + (S.redrawFile === o.path ? 'selected' : '') + '>' + esc(o.name) + '</option>';
+            }).join('') +
+          '</select></div>' +
+        '<div class="field"><label>重绘幅度 Denoise: ' + S.redrawDenoise + '</label>' +
+          '<input type="range" min="0.1" max="1" step="0.05" value="' + S.redrawDenoise + '" oninput="S.redrawDenoise=parseFloat(this.value);renderAll();" /></div>' +
+      '</div>' : '') +
+      '<div class="field"><label>正向提示词</label><textarea id="cfPrompt" oninput="S.genPrompt=this.value" placeholder="输入画面描述或 tag...">' + esc(S.genPrompt) + '</textarea></div>' +
+      '<div class="field"><label>负向提示词 (Negative)</label><input id="cfNeg" value="' + esc(cfg.comfyNegative || '') + '" /></div>' +
+      '<div class="grid-2">' +
+        '<div class="field"><label>步数 (Steps)</label><input id="cfSteps" type="number" value="' + esc(cfg.comfySteps || 20) + '" /></div>' +
+        '<div class="field"><label>CFG</label><input id="cfCfg" type="number" step="0.5" value="' + esc(cfg.comfyCfg || 4) + '" /></div>' +
+      '</div>' +
+      '<div class="field"><label>参与角色（自动注入对应架构 LoRA 与设定）</label><div class="chip-group">' +
+        chars.map(function (c) {
+          var on = !!S.genChars[c.name];
+          return '<span class="chip ' + (on ? 'active' : '') + '" onclick="toggleCharRef(\'' + esc(c.name) + '\')">' + esc(c.name) + '</span>';
+        }).join('') +
+      '</div></div>' +
+      '<div class="field"><label>画幅尺寸</label><div class="chip-group">' +
+        ['1024x1024', '1024x1536', '1536x1024', '1280x720', '720x1280'].map(function (sz) {
+          return '<span class="chip ' + (S.genSize === sz ? 'active' : '') + '" onclick="S.genSize=\'' + sz + '\';renderAll();">' + sz + '</span>';
+        }).join('') +
+      '</div></div>' +
+      '<button class="primary" ' + (S.generating ? 'disabled' : '') + ' onclick="runComfyGenerate()">' + (S.generating ? '⏳ 正在本地出图...' : (S.genMode === 'img2img' ? '🪄 开始重绘' : '🎨 开始生图')) + '</button>' +
+    '</div>' +
+    '<div class="card">' +
+      '<h3>🖼️ 本次出图结果</h3>' +
+      (S.genImages.length ? '<div class="gallery-grid">' + S.genImages.map(function (img) {
+        return '<div class="gallery-card"><img src="' + esc(img.dataUrl || img.url) + '" onclick="openModal(this.src, \'' + esc(img.name) + '\')" /><div class="meta"><span class="muted">' + esc(img.name) + '</span></div></div>';
+      }).join('') + '</div>' : '<div class="muted">等待出图...</div>') +
+    '</div>' +
+  '</div>';
+}
+
+async function setComfyArch(arch) {
+  var r = await postJson('/api/backend', { comfyArch: arch });
+  if (!r.ok) return toast(r.error || '切换架构失败', true);
+  toast('已切换架构: ' + arch.toUpperCase());
+  await loadState(true);
+}
+
+async function setComfyWorkflow(wf) {
+  var r = await postJson('/api/backend', { comfyWorkflow: wf });
+  if (!r.ok) return toast(r.error || '切换模板失败', true);
+  toast('已切换工作流模板');
+  await loadState(true);
+}
+
+function addStackItem() {
+  var list = (S.state.config && S.state.config.comfyLorasList) || [];
+  if (!list.length) return toast('models/loras 里没有找到 LoRA 文件', true);
+  S.loraStack.push({ file: list[0], strength: 1 });
+  renderAll();
+}
+function removeStackItem(idx) {
+  S.loraStack.splice(idx, 1);
+  renderAll();
+}
+function updateStackItem(idx, file, strength) {
+  if (file !== null) S.loraStack[idx].file = file;
+  if (strength !== null) S.loraStack[idx].strength = parseFloat(strength);
+  if (strength !== null) renderAll();
+}
+async function saveLoraStack() {
+  var r = await postJson('/api/backend', { comfyLoras: S.loraStack });
+  if (!r.ok) return toast(r.error || '保存 LoRA 栈失败', true);
+  toast('已应用 LoRA 栈 (' + S.loraStack.length + ' 个)');
+  await loadState(true);
+}
+
+async function runComfyGenerate() {
+  var prompt = (S.genPrompt || '').trim();
+  if (!prompt) return toast('请先输入提示词', true);
+  S.generating = true; renderAll();
+  var picked = Object.keys(S.genChars).filter(function (k) { return S.genChars[k]; });
+  var r;
+  if (S.genMode === 'img2img') {
+    if (!S.redrawFile) { S.generating = false; renderAll(); return toast('请先选择待重绘的底图', true); }
+    r = await postJson('/api/redraw', {
+      file: S.redrawFile,
+      prompt: prompt,
+      denoise: S.redrawDenoise,
+      loras: S.loraStack
+    });
+  } else {
+    r = await postJson('/api/generate', {
+      prompt: prompt,
+      negative: document.getElementById('cfNeg').value,
+      steps: parseInt(document.getElementById('cfSteps').value, 10) || undefined,
+      cfgScale: parseFloat(document.getElementById('cfCfg').value) || undefined,
+      characters: picked,
+      loras: S.loraStack,
+      size: S.genSize || undefined
+    });
+  }
+  S.generating = false;
+  if (!r.ok) { renderAll(); return toast(r.error || '出图失败', true); }
+  S.genImages = r.images || [];
+  toast('出图完成！');
+  await loadState(true);
+}
+
+/* ── 本地 ComfyUI Tab 3: LoRA 浏览器 ── */
+function renderLorasTab() {
+  var cat = S.state.config.loraCatalog || [];
+  var q = (S.loraSearch || '').trim().toLowerCase();
+  var filtered = cat.filter(function (x) {
+    if (S.loraFilterArch !== 'all' && (x.arch || 'unknown') !== S.loraFilterArch) return false;
+    if (q && x.name.toLowerCase().indexOf(q) === -1 && (x.mainTrigger || '').toLowerCase().indexOf(q) === -1) return false;
+    return true;
+  });
+  return '<div class="card">' +
+    '<div class="row" style="justify-content:space-between;">' +
+      '<div class="chip-group">' +
+        [['all','全部'],['anima','Anima'],['krea2','Krea2'],['moss','MOSS'],['unknown','未知']].map(function (a) {
+          return '<span class="chip ' + (S.loraFilterArch === a[0] ? 'active' : '') + '" onclick="S.loraFilterArch=\'' + a[0] + '\';renderAll();">' + a[1] + '</span>';
+        }).join('') +
+      '</div>' +
+      '<input style="max-width:260px;" placeholder="搜索 LoRA 或触发词..." value="' + esc(S.loraSearch) + '" oninput="S.loraSearch=this.value;renderAll();" />' +
+    '</div>' +
+  '</div>' +
+  '<div class="lora-grid">' +
+    filtered.map(function (x) {
+      return '<div class="lora-card">' +
+        '<div class="preview">' +
+          (x.hasPreview && x.previewUrl ? '<img src="' + esc(x.previewUrl) + '" onclick="openModal(this.src, \'' + esc(x.name) + '\')" />' : '<span>暂无预览图</span>') +
+        '</div>' +
+        '<div class="body">' +
+          '<div class="row" style="justify-content:space-between;">' +
+            '<span class="badge arch-' + esc(x.arch || 'unknown') + '">' + esc((x.arch || 'unknown').toUpperCase()) + '</span>' +
+            (x.size ? '<span class="muted">' + Math.round(x.size / 1048576) + 'MB</span>' : '') +
+          '</div>' +
+          '<div style="font-weight:600; font-size:13px; word-break:break-all;">' + esc(x.name) + '</div>' +
+          (x.mainTrigger ? '<div class="muted" style="font-size:11px;">触发词: ' + esc(x.mainTrigger) + '</div>' : '') +
+          '<div class="row" style="margin-top:auto; padding-top:6px;">' +
+            '<button class="sm" onclick="addLoraToStack(\'' + esc(x.name) + '\')">+ 加入生图栈</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }).join('') +
+  '</div>';
+}
+
+function addLoraToStack(name) {
+  S.loraStack.push({ file: name, strength: 1 });
+  toast('已加入 LoRA 栈: ' + name);
+  S.tab = 'draw';
+  renderAll();
+}
+
+/* ── 本地 ComfyUI Tab 4: 工作流管理 ── */
+function renderWorkflowsTab() {
+  var cfg = S.state.config;
+  var wfs = cfg.comfyWorkflows || [];
+  var archs = cfg.comfyWorkflowArchs || {};
+  return '<div class="grid-2">' +
+    '<div class="card">' +
+      '<h3>📥 导入工作流 (支持 ComfyUI UI JSON 自动转 API)</h3>' +
+      '<div class="dropzone" ondragover="event.preventDefault();this.classList.add(\'drag\')" ondragleave="this.classList.remove(\'drag\')" ondrop="handleWfDrop(event)" onclick="document.getElementById(\'wfImportFile\').click()">' +
+        '把 ComfyUI 导出的 .json 拖到这里，或点击选择文件<br/><span class="muted">会自动剥离 Mute/Bypass 节点并转为 API 模板</span>' +
+        '<input id="wfImportFile" type="file" accept=".json,application/json" style="display:none" onchange="importWorkflowFile(this.files[0])" />' +
+      '</div>' +
+      '<div class="field" style="margin-top:14px;"><label>已有工作流模板 (' + wfs.length + ')</label>' +
+        wfs.map(function (w) {
+          var a = archs[w] || 'unknown';
+          var active = cfg.comfyWorkflow === w;
+          return '<div class="char-item ' + (active ? 'active' : '') + '" style="margin-bottom:6px; justify-content:space-between;" onclick="inspectWorkflow(\'' + esc(w) + '\')">' +
+            '<div><span class="badge arch-' + esc(a) + '">' + esc(a.toUpperCase()) + '</span> <strong>' + esc(w) + '</strong></div>' +
+            '<button class="sm" onclick="event.stopPropagation();setComfyWorkflow(\'' + esc(w) + '\')">' + (active ? '当前使用' : '启用') + '</button>' +
+          '</div>';
+        }).join('') +
+      '</div>' +
+    '</div>' +
+    '<div class="card">' +
+      '<h3>🔍 工作流详情</h3>' +
+      (S.selectedWorkflowDetail ? '<div>' +
+        '<p><strong>文件名:</strong> ' + esc(S.selectedWorkflowDetail.name) + ' <span class="badge arch-' + esc(S.selectedWorkflowDetail.arch) + '">' + esc(S.selectedWorkflowDetail.arch) + '</span></p>' +
+        '<pre style="white-space:pre-wrap;font-size:12px;background:#0e1015;padding:12px;border-radius:8px;border:1px solid var(--border);">' + esc(S.selectedWorkflowDetail.detail || '暂无详情') + '</pre>' +
+      '</div>' : '<div class="muted">点击左侧任意工作流查看详情</div>') +
+    '</div>' +
+  '</div>';
+}
+
+function handleWfDrop(ev) {
+  ev.preventDefault();
+  ev.currentTarget.classList.remove('drag');
+  if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0]) {
+    importWorkflowFile(ev.dataTransfer.files[0]);
   }
 }
 
-$('btn-save-key').onclick = async () => {
-  const key = $('s-key').value.trim();
-  if (!key) { $('s-msg').className = 'msg err'; $('s-msg').textContent = '先粘贴密钥'; return; }
-  try {
-    const r = await api('/api/secret', { key });
-    $('s-key').value = '';
-    $('s-msg').className = 'msg ok';
-    $('s-msg').textContent = '已保存 ' + r.masked;
-    await loadSecret();
-  } catch (e) {
-    $('s-msg').className = 'msg err';
-    $('s-msg').textContent = '保存失败：' + e.message;
-  }
-};
+async function importWorkflowFile(file) {
+  if (!file) return;
+  var text = await file.text();
+  var r = await postJson('/api/workflows/import', { filename: file.name, content: text });
+  if (!r.ok) return toast(r.error || '导入失败', true);
+  toast('已导入工作流: ' + (r.savedName || file.name) + ' (' + r.arch + (r.convertedFromUi ? ', 已从 UI JSON 自动转换' : '') + ')');
+  await loadState(true);
+}
 
-$('btn-clear-key').onclick = async () => {
-  try {
-    await api('/api/secret', { key: '' });
-    $('s-msg').className = 'msg ok';
-    $('s-msg').textContent = '已清除';
-    await loadSecret();
-  } catch (e) {
-    $('s-msg').className = 'msg err';
-    $('s-msg').textContent = '清除失败：' + e.message;
-  }
-};
+async function inspectWorkflow(name) {
+  var r = await api('/api/workflows/detail?name=' + encodeURIComponent(name));
+  if (!r.ok) return toast(r.error || '读取失败', true);
+  var arch = (S.state && S.state.config && S.state.config.comfyWorkflowArchs && S.state.config.comfyWorkflowArchs[name]) || 'unknown';
+  S.selectedWorkflowDetail = { name: name, arch: arch, detail: r.detail || '' };
+  renderAll();
+}
 
-$('btn-new').onclick = () => { editing = null; openEditor(); };
+/* ── 共享：历史画廊 ── */
+function renderGalleryTab() {
+  var outputs = (S.state && S.state.outputs) || [];
+  var comfy = isComfy();
+  return '<div class="card">' +
+    '<h3><span>🖼️ 历史出图画廊 (' + outputs.length + ')</span></h3>' +
+    (outputs.length ? '<div class="gallery-grid">' + outputs.map(function (o) {
+      return '<div class="gallery-card">' +
+        '<img src="' + esc(o.url) + '" onclick="openModal(\'' + esc(o.url) + '\', \'' + esc(o.name) + '\')" />' +
+        '<div class="meta">' +
+          '<div style="font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + esc(o.name) + '</div>' +
+          '<div class="row">' +
+            '<a href="' + esc(o.url) + '" download="' + esc(o.name) + '"><button class="sm">下载</button></a>' +
+            (comfy ? '<button class="sm" onclick="sendToRedraw(\'' + esc(o.path) + '\')">重绘</button>' : '') +
+            '<button class="sm danger" onclick="deleteOutput(\'' + esc(o.path) + '\')">删除</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }).join('') + '</div>' : '<div class="muted">暂无历史出图记录</div>') +
+  '</div>';
+}
 
-document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
-  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('active', x === b));
-  ['library', 'keywords', 'try', 'outputs', 'setup'].forEach((t) => { $('tab-' + t).hidden = t !== b.dataset.tab; });
-});
+function sendToRedraw(path) {
+  S.redrawFile = path;
+  S.genMode = 'img2img';
+  S.tab = 'draw';
+  renderAll();
+}
 
-load().catch((e) => {
-  document.querySelector('main').innerHTML = '<div class="empty">读不到配置：' + esc(e.message) + '</div>';
-});
+async function deleteOutput(path) {
+  if (!confirm('确定永久删除这张历史图片吗？')) return;
+  var r = await postJson('/api/outputs/delete', { path: path });
+  if (!r.ok) return toast(r.error || '删除失败', true);
+  toast('已删除');
+  await loadState(true);
+}
+
+loadState(false);
+setInterval(function () {
+  if (isComfy()) refreshComfyLive();
+}, 4500);
 </script>
 </body>
 </html>

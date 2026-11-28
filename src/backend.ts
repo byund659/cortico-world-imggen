@@ -27,6 +27,7 @@ export interface ProfileOverride {
   comfyWorkflow?: string;
   comfyLora?: string;
   comfyLoraStrength?: number;
+  comfyLoras?: Array<{ file: string; strength?: number }>;
   comfyUnet?: string;
   comfyClip?: string;
   comfyVae?: string;
@@ -38,8 +39,10 @@ export interface BackendPref {
   comfyLora?: string;
   /** 自定义工作流 JSON 路径；空字符串 = 用内置；undefined = 跟随设置页。 */
   comfyWorkflow?: string;
-  /** 本地模型架构：krea2 / anima；空字符串或 undefined = 跟随设置页。 */
+  /** 本地模型架构：krea2 / anima / moss；空字符串或 undefined = 跟随设置页。 */
   comfyArch?: string;
+  /** 多角色/多 LoRA 叠加列表（优先级高于单槽 comfyLora）。 */
+  comfyLoras?: Array<{ file: string; strength?: number }>;
   /** 当前生效的档案名。 */
   activeProfile?: string;
   /** 档案表。 */
@@ -72,7 +75,21 @@ export function readPref(file: string): BackendPref | null {
     if (raw.backend === 'local' || raw.backend === 'cloud') out.backend = raw.backend;
     if (typeof raw.comfyLora === 'string') out.comfyLora = raw.comfyLora;
     if (typeof raw.comfyWorkflow === 'string') out.comfyWorkflow = raw.comfyWorkflow;
-    if (raw.comfyArch === 'krea2' || raw.comfyArch === 'anima') out.comfyArch = raw.comfyArch;
+    if (raw.comfyArch === 'krea2' || raw.comfyArch === 'anima' || raw.comfyArch === 'moss') out.comfyArch = raw.comfyArch;
+    if (Array.isArray(raw.comfyLoras)) {
+      const loras = raw.comfyLoras
+        .map((x) => {
+          if (typeof x === 'string') return x.trim() ? { file: x.trim() } : null;
+          if (!x || typeof x !== 'object') return null;
+          const o = x as { file?: unknown; strength?: unknown };
+          const file = typeof o.file === 'string' ? o.file.trim() : '';
+          if (!file) return null;
+          const strength = typeof o.strength === 'number' && Number.isFinite(o.strength) ? o.strength : undefined;
+          return strength !== undefined ? { file, strength } : { file };
+        })
+        .filter((x): x is { file: string; strength?: number } => !!x);
+      if (loras.length) out.comfyLoras = loras;
+    }
     if (typeof raw.activeProfile === 'string') out.activeProfile = raw.activeProfile;
     if (raw.profiles && typeof raw.profiles === 'object') {
       const profiles: Record<string, ProfileOverride> = {};
@@ -126,7 +143,9 @@ export function switchProfile(file: string, name: string): BackendPref {
   return writePref(file, {
     activeProfile: name,
     backend: target.backend ?? cur.backend,
+    comfyArch: target.comfyArch ?? cur.comfyArch,
     comfyLora: target.comfyLora ?? cur.comfyLora,
+    comfyLoras: target.comfyLoras ?? cur.comfyLoras,
     comfyWorkflow: target.comfyWorkflow ?? cur.comfyWorkflow,
   });
 }

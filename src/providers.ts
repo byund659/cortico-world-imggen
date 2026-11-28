@@ -30,6 +30,15 @@ export interface GenInput {
   prompt: string;
   size: string;
   count: number;
+  /** 可选多角色/多 LoRA 列表（优先于 cfg.comfyLora）。 */
+  loras?: Array<{ file: string; strength?: number }>;
+  /** 可选单次负面提示词/采样参数覆盖。 */
+  negative?: string;
+  steps?: number;
+  cfgScale?: number;
+  sampler?: string;
+  scheduler?: string;
+  seed?: number;
   /** 参考图绝对路径，按提示词里的编号顺序。 */
   refs?: string[];
   /** 底图：给了就走图生图（先上传到 ComfyUI，再编码成 latent）。只有本地 ComfyUI 支持。 */
@@ -742,20 +751,35 @@ function takeGraphNotes(): string[] {
 }
 
 /**
- * 读 LoRA 文件头里的底座架构（safetensors 的 __metadata__.ss_base_model_version）。
+ * 读 LoRA 文件头里的底座架构（.info baseModel / safetensors __metadata__ / 子目录名）。
  * 读不出来返回空串——那就不拦，交给用户自己判断。
  */
 const loraArchCache = new Map<string, string>();
-function loraArch(file: string, modelsDir: string): string {
+export function loraArch(file: string, modelsDir: string): string {
   const name = String(file ?? '').trim();
   if (!name) return '';
   const dir = String(modelsDir ?? '').trim();
-  if (!dir) return '';
-  const full = join(dir, 'loras', name);
+  const relLower = name.toLowerCase();
+  if (!dir) {
+    if (/^moss[\\/]/.test(relLower)) return 'moss';
+    if (/^anima[\\/]/.test(relLower)) return 'anima';
+    if (/^krea2?[\\/]/.test(relLower)) return 'krea2';
+    return '';
+  }
+  const loraRoot = /loras$/i.test(dir) ? dir : join(dir, 'loras');
+  const full = join(loraRoot, name);
   if (loraArchCache.has(full)) return loraArchCache.get(full) as string;
   let out = '';
   try {
-    if (existsSync(full)) {
+    const infoPath = full.replace(/\.safetensors$/i, '.info');
+    if (existsSync(infoPath)) {
+      const info = JSON.parse(readFileSync(infoPath, 'utf8')) as { baseModel?: unknown };
+      const bm = String(info.baseModel ?? '').toLowerCase();
+      if (bm.includes('moss')) out = 'moss';
+      else if (bm.includes('anima')) out = 'anima';
+      else if (bm.includes('krea')) out = 'krea2';
+    }
+    if (!out && existsSync(full)) {
       const fd = openSync(full, 'r');
       try {
         const buf = Buffer.alloc(8);
@@ -765,11 +789,19 @@ function loraArch(file: string, modelsDir: string): string {
           const head = Buffer.alloc(headLen);
           readSync(fd, head, 0, headLen, 8);
           const meta = JSON.parse(head.toString('utf8'))?.__metadata__ ?? {};
-          out = String(meta.ss_base_model_version ?? '').toLowerCase();
+          const raw = `${meta['modelspec.architecture'] ?? ''} ${meta.ss_base_model_version ?? ''}`.toLowerCase();
+          if (raw.includes('moss')) out = 'moss';
+          else if (raw.includes('anima')) out = 'anima';
+          else if (raw.includes('krea')) out = 'krea2';
         }
       } finally {
         closeSync(fd);
       }
+    }
+    if (!out) {
+      if (/^moss[\\/]/.test(relLower)) out = 'moss';
+      else if (/^anima[\\/]/.test(relLower)) out = 'anima';
+      else if (/^krea2?[\\/]/.test(relLower)) out = 'krea2';
     }
   } catch {
     out = '';
@@ -778,7 +810,7 @@ function loraArch(file: string, modelsDir: string): string {
   return out;
 }
 
-/** 让 ComfyUI 把模型卸掉，切换架构前调用（12GB 装不下 Krea2 + Anima 两个）。 */
+/** 让 ComfyUI 把模型卸掉，切换架构前调用（12GB 装不下多个大模型）。 */
 export async function freeComfyMemory(cfg: ImggenConfig): Promise<boolean> {
   const base = String(cfg.comfyUrl ?? '').replace(/\/+$/, '');
   if (!base) return false;
@@ -794,17 +826,89 @@ export async function freeComfyMemory(cfg: ImggenConfig): Promise<boolean> {
   }
 }
 
-/** 本地后端是不是 Anima 架构。 */
-function isAnima(cfg: ImggenConfig): boolean {
-  return String(cfg.comfyArch ?? 'krea2').toLowerCase() === 'anima';
+/** 解析当前本地架构（krea2 / anima / moss）。 */
+export function resolveComfyArch(cfg: ImggenConfig): 'krea2' | 'anima' | 'moss' {
+  const a = String(cfg.comfyArch ?? 'krea2').toLowerCase();
+  if (a === 'anima') return 'anima';
+  if (a === 'moss') return 'moss';
+  return 'krea2';
 }
 
-/** 拼 ComfyUI 的 API 格式工作流：模型 → (LoRA) → 采样 → 解码 → 保存。 */
-function comfyGraph(cfg: ImggenConfig, prompt: string, size: string, count: number, seed: number): Record<string, unknown> {
+function isAnima(cfg: ImggenConfig): boolean {
+  return resolveComfyArch(cfg) === 'anima';
+}
+
+function resolveRequestedLoras(input: GenInput): Array<{ file: string; strength: number }> {
+  const defStr = Number(input.cfg.comfyLoraStrength ?? 0.9);
+  if (input.loras?.length) {
+    return input.loras
+      .map((l) => ({ file: String(l.file ?? '').trim(), strength: Number(l.strength ?? defStr) }))
+      .filter((l) => !!l.file);
+  }
+  const single = String(input.cfg.comfyLora ?? '').trim();
+  return single ? [{ file: single, strength: defStr }] : [];
+}
+
+/** 拼 ComfyUI 的 API 格式工作流：支持 Krea2 / Anima / MOSS-Image + 多 LoRA 串联。 */
+export function comfyGraph(
+  cfg: ImggenConfig,
+  prompt: string,
+  size: string,
+  count: number,
+  seed: number,
+  lorasInput?: Array<{ file: string; strength?: number }>,
+  notesOut?: string[],
+  overrides?: { negative?: string; steps?: number; cfgScale?: number; sampler?: string; scheduler?: string },
+): Record<string, unknown> {
   const { w, h } = parseWxH(size);
-  const anima = isAnima(cfg);
+  const arch = resolveComfyArch(cfg);
+  const negText = overrides?.negative ?? cfg.comfyNegative ?? '';
+  const requested = (lorasInput?.length ? lorasInput : (cfg.comfyLora ? [{ file: cfg.comfyLora, strength: cfg.comfyLoraStrength }] : []))
+    .map((l) => ({ file: String(l.file ?? '').trim(), strength: Number(l.strength ?? cfg.comfyLoraStrength ?? 0.9) }))
+    .filter((l) => !!l.file);
+
+  if (arch === 'moss') {
+    const g: Record<string, unknown> = {
+      1: { class_type: 'UNETLoader', inputs: { unet_name: cfg.comfyMossUnet || 'moss_image_sft_int8_convrot.safetensors', weight_dtype: 'default' } },
+      2: { class_type: 'CLIPLoader', inputs: { clip_name: cfg.comfyMossClip || 'qwen3.5_9b_w4a8_gptq.safetensors', type: 'moss_image', device: 'default' } },
+      3: { class_type: 'VAELoader', inputs: { vae_name: cfg.comfyMossVae || 'flux2-vae.safetensors' } },
+      5: { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['2', 0] } },
+      6: { class_type: 'CLIPTextEncode', inputs: { text: negText, clip: ['2', 0] } },
+      7: { class_type: 'EmptyFlux2LatentImage', inputs: { width: w, height: h, batch_size: Math.max(1, Math.min(4, count)) } },
+      11: { class_type: 'Flux2Scheduler', inputs: { steps: Number(overrides?.steps ?? (cfg.comfySteps > 12 ? cfg.comfySteps : 28)), width: w, height: h } },
+      12: { class_type: 'KSamplerSelect', inputs: { sampler_name: overrides?.sampler || 'euler' } },
+      13: { class_type: 'RandomNoise', inputs: { noise_seed: seed } },
+      15: { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['13', 0], guider: ['14', 0], sampler: ['12', 0], sigmas: ['11', 0], latent_image: ['7', 0] } },
+      9: { class_type: 'VAEDecode', inputs: { samples: ['15', 0], vae: ['3', 0] } },
+      10: { class_type: 'SaveImage', inputs: { images: ['9', 0], filename_prefix: 'imggen-moss' } },
+    };
+    let modelSource: [string, number] = ['1', 0];
+    let idx = 0;
+    for (const l of requested) {
+      const gotArch = loraArch(l.file, String(cfg.comfyModelsDir ?? ''));
+      if (gotArch && gotArch !== 'moss' && gotArch !== 'unknown') {
+        notesOut?.push(`LoRA「${l.file}」是 ${gotArch} 的，当前是 moss，已跳过不挂`);
+        continue;
+      }
+      const nid = String(40 + idx++);
+      g[nid] = { class_type: 'LoraLoaderModelOnly', inputs: { model: modelSource, lora_name: l.file, strength_model: l.strength } };
+      modelSource = [nid, 0];
+    }
+    g[14] = {
+      class_type: 'CFGGuider',
+      inputs: {
+        cfg: Number(overrides?.cfgScale ?? (cfg.comfyCfg > 1 ? cfg.comfyCfg : 3.0)),
+        model: modelSource,
+        positive: ['5', 0],
+        negative: ['6', 0],
+      },
+    };
+    return g;
+  }
+
+  const anima = arch === 'anima';
   const unet = anima
-    ? String(cfg.comfyAnimaUnet || 'anima-turbo-v1.1.safetensors')
+    ? String(cfg.comfyAnimaUnet || 'anima-base-v1.0.safetensors')
     : (cfg.comfyUnet || 'krea2_turbo-Q4_K_M.gguf');
   const clipName = anima
     ? String(cfg.comfyAnimaClip || 'qwen_3_06b_base.safetensors')
@@ -816,43 +920,41 @@ function comfyGraph(cfg: ImggenConfig, prompt: string, size: string, count: numb
     2: (() => {
       const ggufClip = !anima ? String(cfg.comfyClipGguf ?? '').trim() : '';
       if (ggufClip) {
-        // 用 GGUF 量化编码器：4.88 GB → 2.5 GB，12GB 显卡才装得下 Krea2
         return { class_type: 'CLIPLoaderGGUF', inputs: { clip_name: ggufClip, type: 'krea2' } };
       }
       return { class_type: 'CLIPLoader', inputs: { clip_name: clipName, type: anima ? 'cosmos' : guessClipType(unet), device: 'default' } };
     })(),
     3: { class_type: 'VAELoader', inputs: { vae_name: cfg.comfyVae || 'qwen_image_vae.safetensors' } },
     5: { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['2', 0] } },
-    6: { class_type: 'CLIPTextEncode', inputs: { text: cfg.comfyNegative || '', clip: ['2', 0] } },
+    6: { class_type: 'CLIPTextEncode', inputs: { text: negText, clip: ['2', 0] } },
     7: { class_type: 'EmptyLatentImage', inputs: { width: w, height: h, batch_size: Math.max(1, Math.min(4, count)) } },
     9: { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } },
     10: { class_type: 'SaveImage', inputs: { images: ['9', 0], filename_prefix: 'imggen' } },
   };
   let modelSource: [string, number] = ['1', 0];
-  const wantArch = anima ? 'anima' : 'krea2';
-  const loraName = String(cfg.comfyLora ?? '').trim();
-  const gotArch = loraName ? loraArch(loraName, String(cfg.comfyModelsDir ?? '')) : '';
-  if (loraName) {
-    if (gotArch && gotArch !== wantArch && gotArch !== 'unknown') {
-      // 架构对不上：宁可不挂，也别把画面糊掉，但要把原因带出去
-      recordGraphNote('人物 LoRA「' + loraName + '」是 ' + gotArch + ' 的，当前是 ' + wantArch + '，已跳过不挂');
-    } else {
-      g[4] = {
-        class_type: 'LoraLoaderModelOnly',
-        inputs: { model: ['1', 0], lora_name: loraName, strength_model: Number(cfg.comfyLoraStrength ?? 0.9) },
-      };
-      modelSource = ['4', 0];
+  let idx = 0;
+  for (const l of requested) {
+    const gotArch = loraArch(l.file, String(cfg.comfyModelsDir ?? ''));
+    if (gotArch && gotArch !== arch && gotArch !== 'unknown') {
+      notesOut?.push(`人物 LoRA「${l.file}」是 ${gotArch} 的，当前是 ${arch}，已跳过不挂`);
+      continue;
     }
+    const nid = String(40 + idx++);
+    g[nid] = {
+      class_type: 'LoraLoaderModelOnly',
+      inputs: { model: modelSource, lora_name: l.file, strength_model: l.strength },
+    };
+    modelSource = [nid, 0];
   }
   g[8] = {
     class_type: 'KSampler',
     inputs: {
       model: modelSource,
       seed,
-      steps: Number(cfg.comfySteps ?? 8),
-      cfg: Number(cfg.comfyCfg ?? 1),
-      sampler_name: cfg.comfySampler || 'euler',
-      scheduler: cfg.comfyScheduler || 'simple',
+      steps: Number(overrides?.steps ?? cfg.comfySteps ?? 8),
+      cfg: Number(overrides?.cfgScale ?? cfg.comfyCfg ?? 1),
+      sampler_name: overrides?.sampler || cfg.comfySampler || 'euler',
+      scheduler: overrides?.scheduler || cfg.comfyScheduler || 'simple',
       denoise: 1,
       positive: ['5', 0],
       negative: ['6', 0],
@@ -1005,118 +1107,163 @@ function patchClipToGguf(graph: Record<string, unknown>, ggufName: string): numb
   return n;
 }
 
-function applyCharacterLora(
-  graph: Record<string, unknown>,
-  loraName: string,
-  strength: number,
-): 'replaced' | 'added' | 'already' | '' {
-  const name = String(loraName ?? '').trim();
-  if (!name) return '';
-  const entries = Object.entries(graph) as Array<
-    [string, { class_type?: string; inputs?: Record<string, unknown>; _meta?: { title?: string } }]
-  >;
-
-  // 已经在用的就别动
-  if (entries.some(([, n]) => n?.class_type === 'LoraLoaderModelOnly' && String(n?.inputs?.lora_name ?? '') === name)) {
-    return 'already';
+/** 去掉空 lora_name 的 LoraLoaderModelOnly 占位节点，直接把上游 MODEL 接给下游。 */
+export function pruneEmptyLoraNodes(graph: Record<string, unknown>): void {
+  for (;;) {
+    const entries = Object.entries(graph) as Array<[string, { class_type?: string; inputs?: Record<string, unknown> }]>;
+    const empty = entries.find(([, n]) => {
+      if (n?.class_type !== 'LoraLoaderModelOnly') return false;
+      const ln = String(n?.inputs?.lora_name ?? '').trim();
+      return !ln || ln === '{{lora}}';
+    });
+    if (!empty) break;
+    const [deadId, deadNode] = empty;
+    const upstream = deadNode.inputs?.model;
+    if (Array.isArray(upstream)) {
+      for (const [, n] of entries) {
+        const inputs = n?.inputs;
+        if (!inputs) continue;
+        for (const [k, v] of Object.entries(inputs)) {
+          if (Array.isArray(v) && String(v[0]) === deadId && Number(v[1]) === 0) {
+            inputs[k] = upstream;
+          }
+        }
+      }
+    }
+    delete graph[deadId];
   }
-
-  const loraNodes = entries.filter(([, n]) => n?.class_type === 'LoraLoaderModelOnly');
-
-  // 1) 标题里写了「角色/人物/character」的，优先当角色位
-  const titled = loraNodes.find(([, n]) => /角色|人物|character/i.test(String(n?._meta?.title ?? '')));
-  // 2) 退一步：文件名像角色的（xiaolian / whalemaid / claude …）
-  const guess = titled ?? loraNodes.find(([, n]) => {
-    const cur = String(n?.inputs?.lora_name ?? '');
-    return CHAR_LORA_RE.test(cur) && !STYLE_LORA_RE.test(cur);
-  });
-
-  if (guess) {
-    const node = guess[1];
-    node.inputs = node.inputs ?? {};
-    const old = String(node.inputs.lora_name ?? '');
-    node.inputs.lora_name = name;
-    node.inputs.strength_model = strength;
-    recordGraphNote('模板里的角色位 ' + (old || '(空)') + ' 换成了 ' + name);
-    return 'replaced';
-  }
-
-  // 3) 都没有就追加一个，接在模型加载器后面
-  if (injectCharacterLora(graph, name, strength)) return 'added';
-  return '';
 }
 
-function injectCharacterLora(
+function findTerminalModelSource(graph: Record<string, unknown>): string | null {
+  const entries = Object.entries(graph) as Array<[string, { class_type?: string; inputs?: Record<string, unknown> }]>;
+  // 优先找喂给 KSampler / CFGGuider / BasicGuider / SamplerCustom* 的 model 来源
+  for (const [, n] of entries) {
+    const cls = String(n?.class_type ?? '');
+    if (/^(KSampler|CFGGuider|BasicGuider|SamplerCustom)/i.test(cls)) {
+      const m = n?.inputs?.model;
+      if (Array.isArray(m) && typeof m[0] === 'string') return m[0];
+    }
+  }
+  const loaders = entries.filter(([, n]) => n?.class_type === 'UnetLoaderGGUF' || n?.class_type === 'UNETLoader' || n?.class_type === 'CheckpointLoaderSimple');
+  return loaders[0]?.[0] ?? null;
+}
+
+function appendLoraAfterNode(
   graph: Record<string, unknown>,
+  targetId: string,
   loraName: string,
   strength: number,
-): boolean {
-  const name = String(loraName ?? '').trim();
-  if (!name) return false;
-
+): string | null {
   const entries = Object.entries(graph) as Array<[string, { class_type?: string; inputs?: Record<string, unknown> }]>;
-  if (!entries.length) return false;
-
-  // 已经有节点在用这个 LoRA（比如占位符已经填过）就别再加
-  const already = entries.some(([, n]) => n?.class_type === 'LoraLoaderModelOnly' && String(n?.inputs?.lora_name ?? '') === name);
-  if (already) return false;
-
-  // 找 MODEL 加载器
-  const loaders = entries.filter(([, n]) => n?.class_type === 'UnetLoaderGGUF' || n?.class_type === 'UNETLoader' || n?.class_type === 'CheckpointLoaderSimple');
-  if (!loaders.length) return false;
-  const [loaderId] = loaders[0];
-
-  // 找下游：哪个节点的 model 输入吃着这个加载器
   const consumers: Array<{ node: { inputs?: Record<string, unknown> }; key: string }> = [];
-  for (const [, n] of entries) {
+  for (const [nid, n] of entries) {
+    if (nid === targetId) continue;
     const inputs = n?.inputs;
     if (!inputs) continue;
     for (const [k, v] of Object.entries(inputs)) {
-      if (Array.isArray(v) && String(v[0]) === loaderId && Number(v[1]) === 0) {
-        consumers.push({ node: n as { inputs?: Record<string, unknown> }, key: k });
-        break;
+      if (Array.isArray(v) && String(v[0]) === targetId && Number(v[1]) === 0) {
+        consumers.push({ node: n, key: k });
       }
     }
   }
-  if (!consumers.length) return false;
-
+  if (!consumers.length) return null;
   const maxId = Math.max(...entries.map(([k]) => Number(k)).filter((n) => Number.isFinite(n)), 0);
   const newId = String(maxId + 1);
   graph[newId] = {
     class_type: 'LoraLoaderModelOnly',
-    inputs: { model: [loaderId, 0], lora_name: name, strength_model: strength },
+    inputs: { model: [targetId, 0], lora_name: loraName, strength_model: strength },
   };
   for (const c of consumers) {
     if (c.node.inputs) c.node.inputs[c.key] = [newId, 0];
   }
-  return true;
+  return newId;
 }
 
-/** 把 {{占位}} 换掉。prompt 里的引号要先转义，否则塞进 JSON 会把结构弄坏。 */
-/** 这些键必须是数字：占位符替换后是字符串，这里再转回来。 */
-const NUMERIC_KEYS = new Set([
-  'width', 'height', 'batch_size', 'seed', 'noise_seed', 'steps', 'cfg', 'denoise',
-  'strength_model', 'strength_clip', 'start_at_step', 'end_at_step', 'amount',
-  'upscale_by', 'scale_by', 'shift', 'sigma_max', 'sigma_min', 'lora_strength',
-]);
+/**
+ * 动态把 0..N 个角色 LoRA 串联放进模板图：
+ * - 先清理未填的空 {{lora}} 节点，避免 ComfyUI 校验报错；
+ * - 校验每个 LoRA 架构是否匹配 wantArch；
+ * - 第 1 个优先替换模板预设的角色槽（如有），其余全部在采样前串联追加。
+ */
+export function applyCharacterLoras(
+  graph: Record<string, unknown>,
+  loras: Array<{ file: string; strength: number }>,
+  wantArch: string,
+  modelsDir: string,
+  notesOut?: string[],
+): number {
+  pruneEmptyLoraNodes(graph);
+  if (!loras.length) return 0;
 
-function coerceNumbers(node: unknown): void {
-  if (Array.isArray(node)) {
-    node.forEach(coerceNumbers);
-    return;
+  let applied = 0;
+  let usedCharSlot = false;
+  let tailModelId: string | null = null;
+
+  for (const item of loras) {
+    const name = String(item.file ?? '').trim();
+    if (!name) continue;
+    const gotArch = loraArch(name, modelsDir);
+    if (gotArch && gotArch !== wantArch && gotArch !== 'unknown') {
+      notesOut?.push(`人物 LoRA「${name}」是 ${gotArch} 的，当前是 ${wantArch}，已跳过不挂`);
+      continue;
+    }
+
+    const entries = Object.entries(graph) as Array<
+      [string, { class_type?: string; inputs?: Record<string, unknown>; _meta?: { title?: string } }]
+    >;
+    const existing = entries.find(([, n]) => n?.class_type === 'LoraLoaderModelOnly' && String(n?.inputs?.lora_name ?? '') === name);
+    if (existing) {
+      tailModelId = existing[0];
+      applied++;
+      continue;
+    }
+
+    if (!usedCharSlot) {
+      const loraNodes = entries.filter(([, n]) => n?.class_type === 'LoraLoaderModelOnly');
+      const titled = loraNodes.find(([, n]) => /角色|人物|character/i.test(String(n?._meta?.title ?? '')));
+      const guess = titled ?? loraNodes.find(([, n]) => {
+        const cur = String(n?.inputs?.lora_name ?? '');
+        return CHAR_LORA_RE.test(cur) && !STYLE_LORA_RE.test(cur);
+      });
+      if (guess) {
+        const [gid, gnode] = guess;
+        gnode.inputs = gnode.inputs ?? {};
+        const old = String(gnode.inputs.lora_name ?? '');
+        gnode.inputs.lora_name = name;
+        gnode.inputs.strength_model = item.strength;
+        notesOut?.push(`模板里的角色位 ${old || '(空)'} 换成了 ${name}`);
+        usedCharSlot = true;
+        tailModelId = gid;
+        applied++;
+        continue;
+      }
+    }
+
+    const anchor = tailModelId ?? findTerminalModelSource(graph);
+    if (!anchor) continue;
+    const addedId = appendLoraAfterNode(graph, anchor, name, item.strength);
+    if (addedId) {
+      tailModelId = addedId;
+      applied++;
+    }
   }
-  if (!node || typeof node !== 'object') return;
-  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
-    if (typeof v === 'string' && NUMERIC_KEYS.has(k) && /^-?\d+(\.\d+)?$/.test(v)) {
-      (node as Record<string, unknown>)[k] = Number(v);
-    } else {
-      coerceNumbers(v);
+  return applied;
+}
+
+const NUMERIC_INPUT_KEYS = new Set(['width', 'height', 'seed', 'noise_seed', 'steps', 'cfg', 'strength_model', 'strength_clip', 'batch_size', 'denoise']);
+function coerceNumbers(graph: Record<string, unknown>): void {
+  for (const node of Object.values(graph) as Array<{ inputs?: Record<string, unknown> }>) {
+    if (!node?.inputs) continue;
+    for (const [k, v] of Object.entries(node.inputs)) {
+      if (NUMERIC_INPUT_KEYS.has(k) && typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim())) {
+        node.inputs[k] = Number(v);
+      }
     }
   }
 }
 
-function renderWorkflowTemplate(raw: unknown, vars: Record<string, string | number>): Record<string, unknown> {
-  const esc = (s: string): string => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+export function renderWorkflowTemplate(raw: unknown, vars: Record<string, string | number>): Record<string, unknown> {
+  const esc = (s: string): string => JSON.stringify(s).slice(1, -1);
   const text = JSON.stringify(raw).replace(/\{\{\s*(\w+)\s*\}\}/g, (m, key: string) => {
     if (!(key in vars)) return m;
     const v = vars[key];
@@ -1143,84 +1290,76 @@ function loadWorkflowTemplate(path: string): Record<string, unknown> | null {
 async function generateByComfy(input: GenInput): Promise<GenImage[]> {
   const { cfg, prompt, size, count, signal } = input;
   const base = comfyBase(cfg.comfyUrl);
-  // 本地出图首张要加载模型，给一个下限，别让 180 秒的接口超时把正常的第一张判死。
-  // 本地出图整体超时：Krea2 一张 90~130 秒，切模型还要多 30~40 秒装载，
-  // 300 秒会被「切模型 + 首张」顶穿，放宽到 600 秒
   const timeout = Math.max(600_000, Number(cfg.timeoutMs ?? 180_000));
-  const seed = Math.floor(Math.random() * 1e15);
+  const seed = input.seed ?? Math.floor(Math.random() * 1e15);
   const { w, h } = parseWxH(size);
-  // 先探一下在不在，报错比「连不上」好懂。
+  const notes: string[] = [];
+  const arch = resolveComfyArch(cfg);
+  const requestedLoras = resolveRequestedLoras(input);
+  const ov = {
+    negative: input.negative,
+    steps: input.steps,
+    cfgScale: input.cfgScale,
+    sampler: input.sampler,
+    scheduler: input.scheduler,
+  };
+
   try {
     await comfyJson(base + '/system_stats', { method: 'GET' }, 8_000);
   } catch (e) {
-    throw new GenError('连不上本地 ComfyUI（' + base + '）。先双击 H:\\AI\\ComfyUI\\start.cmd 把它启动起来。' + brief(String((e as Error)?.message ?? e), 120));
+    throw new GenError('连不上本地 ComfyUI（' + base + '）。先双击 ComfyUI 启动脚本把它启动起来。' + brief(String((e as Error)?.message ?? e), 120));
   }
 
-  // 图生图：底图先上传，再走「底图 → latent」的那张图；自定义工作流不参与。
   let graph: Record<string, unknown>;
   let usedTemplate = false;
   if (input.initImage) {
     const uploaded = await comfyUploadImage(base, input.initImage.bytes, input.initImage.filename);
     graph = comfyRedrawGraph(cfg, prompt, seed, Number(input.denoise ?? REDRAW_DENOISE_DEFAULT), uploaded);
   } else {
-    // 模板按架构放行：Anima 只吃 Anima 模板（或认不出架构的），Krea2 反过来说一样。
-    const anima = isAnima(cfg);
     let tpl = loadWorkflowTemplate(cfg.comfyWorkflow);
     usedTemplate = !!tpl;
     if (tpl) {
-      const want = anima ? 'anima' : 'krea2';
       const got = templateArch(basename(String(cfg.comfyWorkflow ?? '')), tpl);
-      if (got !== 'unknown' && got !== want) {
+      if (got !== 'unknown' && got !== arch) {
         throw new GenError('这个工作流是给 ' + archLabel(got) + ' 用的，当前本地模型是 '
-          + (anima ? 'Anima' : 'Krea2') + '。要么换工作流，要么把 model 切到 ' + got + '。');
+          + archLabel(arch) + '。要么换工作流，要么把 model 切到 ' + got + '。');
       }
     }
+    const firstLora = requestedLoras[0];
     graph = tpl
       ? renderWorkflowTemplate(tpl, {
           prompt,
-          negative: cfg.comfyNegative || '',
+          negative: ov.negative ?? cfg.comfyNegative ?? '',
           width: w,
           height: h,
           seed,
           count: Math.max(1, Math.min(4, count)),
-          lora: cfg.comfyLora || '',
-          lora_strength: Number(cfg.comfyLoraStrength ?? 0.9),
-          steps: Number(cfg.comfySteps ?? 8),
-          cfg: Number(cfg.comfyCfg ?? 1),
-          sampler: cfg.comfySampler || 'euler',
-          scheduler: cfg.comfyScheduler || 'simple',
+          lora: firstLora?.file ?? '',
+          lora_strength: firstLora?.strength ?? Number(cfg.comfyLoraStrength ?? 0.9),
+          steps: Number(ov.steps ?? cfg.comfySteps ?? 8),
+          cfg: Number(ov.cfgScale ?? cfg.comfyCfg ?? 1),
+          sampler: ov.sampler || cfg.comfySampler || 'euler',
+          scheduler: ov.scheduler || cfg.comfyScheduler || 'simple',
         })
-      : comfyGraph(cfg, prompt, size, count, seed);
+      : comfyGraph(cfg, prompt, size, count, seed, requestedLoras, notes, ov);
 
-    // 模板里写死的文本编码器换成 GGUF（省 2.3 GB 显存）
-    if (tpl) {
-      const ggufClip = !anima ? String(cfg.comfyClipGguf ?? '').trim() : '';
+    // 仅 Krea2 替换文本编码器为 GGUF（绝不破坏 MOSS / Anima 模板）
+    if (tpl && arch === 'krea2') {
+      const ggufClip = String(cfg.comfyClipGguf ?? '').trim();
       if (ggufClip) {
         const n = patchClipToGguf(graph, ggufClip);
-        if (n) recordGraphNote('文本编码器换成 ' + ggufClip + '（省显存）');
+        if (n) notes.push('文本编码器换成 ' + ggufClip + '（省显存）');
       }
     }
 
-    // 模板里没写 {{lora}} 的时候：优先替换模板里的角色位，找不到才追加
     if (tpl) {
-      const loraName = String(cfg.comfyLora ?? '').trim();
-      if (loraName) {
-        const wantArch = anima ? 'anima' : 'krea2';
-        const gotArch = loraArch(loraName, String(cfg.comfyModelsDir ?? ''));
-        if (gotArch && gotArch !== wantArch && gotArch !== 'unknown') {
-          recordGraphNote('人物 LoRA「' + loraName + '」是 ' + gotArch + ' 的，当前是 ' + wantArch + '，已跳过不挂');
-        } else {
-          applyCharacterLora(graph, loraName, Number(cfg.comfyLoraStrength ?? 0.9));
-        }
-      }
+      applyCharacterLoras(graph, requestedLoras, arch, String(cfg.comfyModelsDir ?? ''), notes);
     }
   }
 
   const maxRetry = Math.max(0, Math.min(3, Math.round(Number(cfg.comfyAutoRetry ?? 1))));
-  // 卡住判定：默认 150 秒没有产出就认为这一轮卡死，中断后用同一个工作流重提。
-  const stallRaw = isAnima(cfg) ? (cfg.comfyStallMs ?? 150_000) : (cfg.comfyStallMsKrea2 ?? 420_000);
-  const stallMs = Math.max(60_000, Number(stallRaw));
-  // 卡住重提时能降分辨率（只对内置图有效：模板里的宽高是写死在节点里的）
+  const stallRaw = arch === 'anima' ? (cfg.comfyStallMs ?? 150_000) : (cfg.comfyStallMsKrea2 ?? 420_000);
+  const stallMs = stallRaw <= 0 ? Number.MAX_SAFE_INTEGER : Math.max(60_000, Number(stallRaw));
   const canDownscale = cfg.comfyDownscaleOnStall !== false && !usedTemplate;
   let downscaleNote = '';
 
@@ -1265,7 +1404,7 @@ async function generateByComfy(input: GenInput): Promise<GenImage[]> {
       if (firstRetry && canDownscale) {
         const scaled = scaleSize(size, 0.75);
         try {
-          graph = comfyGraph(cfg, prompt, scaled, count, seed);
+          graph = comfyGraph(cfg, prompt, scaled, count, seed, requestedLoras, notes, ov);
           downscaleNote = '卡住后自动降到 ' + scaled + ' 重试';
         } catch {
           // 缩放失败就按原图重提
@@ -1298,11 +1437,32 @@ async function generateByComfy(input: GenInput): Promise<GenImage[]> {
     if (!r.ok) throw new GenError('取图失败：HTTP ' + r.status + '（' + im.filename + '）');
     const bytes = Buffer.from(await r.arrayBuffer());
     if (bytes.length > cfg.maxBytes) throw new GenError('图太大（' + kb(bytes.length) + '），超过单图上限。');
-    const notes = takeGraphNotes();
     const noteLine = [downscaleNote, ...notes].filter(Boolean).join('；');
     out.push({ bytes, ext: sniffImage(bytes) ?? 'png', note: noteLine || undefined });
   }
   return out;
+}
+
+/** 测试云端生图接口连通性（发一张轻量文生图或探活请求）。 */
+export async function testCloudConnection(cfg: ImggenConfig, key: string): Promise<{ ok: boolean; detail: string }> {
+  const k = String(key ?? '').trim();
+  if (!k) return { ok: false, detail: '未填写 API Key' };
+  const t0 = Date.now();
+  try {
+    const imgs = await generateImages({
+      cfg: { ...cfg, requestStyle: cfg.requestStyle === 'comfyui' ? 'auto' : cfg.requestStyle, timeoutMs: Math.min(cfg.timeoutMs || 60_000, 60_000) },
+      key: k,
+      prompt: 'a cute simple minimal flower icon on white background',
+      size: cfg.size || '1024x1024',
+      count: 1,
+    });
+    const ms = Date.now() - t0;
+    return imgs.length
+      ? { ok: true, detail: `连接成功（耗时 ${(ms / 1000).toFixed(1)} 秒，返回 ${imgs[0]!.bytes.length} bytes）` }
+      : { ok: false, detail: '接口返回为空' };
+  } catch (e) {
+    return { ok: false, detail: String((e as Error)?.message ?? e) };
+  }
 }
 
 /** 纯文字出图，也是 refMode=none 时走的路径。 */

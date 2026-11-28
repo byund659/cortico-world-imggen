@@ -69,14 +69,21 @@ export interface ImggenConfig {
   /** ComfyUI 的地址，默认本机 8188。 */
   comfyUrl: string;
   /**
-   * 本地模型的架构：krea2 = Krea2（支持角色 LoRA 与工作流模板）；
-   * anima = Anima（2B 动漫模型，几秒一张，不认 Krea2 的 LoRA 和模板）。
+   * 本地模型的架构：krea2 = Krea2（质感/电影大片）；
+   * anima = Anima（2B 动漫模型，30 秒快图）；
+   * moss = MOSS-Image（5B DiT + Qwen3.5-9B，多人不串特征与工整汉字）。
    */
-  comfyArch: 'krea2' | 'anima';
+  comfyArch: 'krea2' | 'anima' | 'moss';
   /** Anima 的主模型文件名（comfyArch = anima 时用）。 */
   comfyAnimaUnet: string;
   /** Anima 的文本编码器（Qwen-3 0.6B）。 */
   comfyAnimaClip: string;
+  /** MOSS-Image 的主模型文件名（comfyArch = moss 时用）。 */
+  comfyMossUnet: string;
+  /** MOSS-Image 的文本编码器（Qwen3.5-9B）。 */
+  comfyMossClip: string;
+  /** MOSS-Image 的 VAE（flux2-vae）。 */
+  comfyMossVae: string;
   /** 主模型（UnetLoaderGGUF 的 unet_name）。 */
   comfyUnet: string;
   /** 文本编码器（CLIPLoader 的 clip_name）。 */
@@ -133,9 +140,9 @@ export interface ImggenConfig {
   snowlumaConfigDir: string;
   /**
    * 角色 → LoRA 的对应表：填了 characters 就按这张表自动挑 LoRA，不用桌宠从上百个里猜。
-   * 每项：{ names: ['小涟','八云涟'], krea2: '文件名', anima: '文件名' }
+   * 每项：{ names: ['小涟','八云涟'], krea2: '文件名', anima: '文件名', moss: '文件名', strength: 0.85 }
    */
-  characterLoras: Array<{ names: string[]; krea2?: string; anima?: string }>;
+  characterLoras: Array<{ names: string[]; krea2?: string; anima?: string; moss?: string; strength?: number }>;
 
   /** 出图后顺手复制到 QQ 世界图片库的目录（留空=自动读 qqbot.imageDir）。 */
   qqImageDir: string;
@@ -143,6 +150,19 @@ export interface ImggenConfig {
   copyToQqImageDir: boolean;
 
   /* ── 降级 ── */
+
+  /** 本地纯提示词模式开关。 */
+  comfyPlainPrompt?: boolean;
+  /** Krea 2 提示词导演模式：auto / local / llm / off。 */
+  comfyPromptDirector: 'auto' | 'local' | 'llm' | 'off';
+  /** AI 提示词导演接口地址（OpenAI 兼容 /v1）。 */
+  directorBaseUrl: string;
+  /** AI 提示词导演模型名。 */
+  directorModel: string;
+  /** AI 提示词导演密钥（明文可选）。 */
+  directorApiKey: string;
+  /** AI 提示词导演密钥环境变量名。 */
+  directorApiKeySecret: string;
 
   /* ── 工作室网页 ── */
   /** 是否在本地起一个素材库管理页面。 */
@@ -178,20 +198,23 @@ export const DEFAULTS: ImggenConfig = {
   comfyArch: 'krea2',
   comfyAnimaUnet: 'anima-base-v1.0.safetensors',
   comfyAnimaClip: 'qwen_3_06b_base.safetensors',
+  comfyMossUnet: 'moss_image_sft_int8_convrot.safetensors',
+  comfyMossClip: 'qwen3.5_9b_w4a8_gptq.safetensors',
+  comfyMossVae: 'flux2-vae.safetensors',
   comfyUnet: 'krea2_turbo-Q4_K_M.gguf',
   comfyClip: 'qwen3vl_4b_fp8_scaled.safetensors',
   comfyTemplateTriggerMode: 'all',
   comfyTemplateFilterWords: false,
   comfyTriggerBlocklist: '',
   comfyRestartOnArchSwitch: true,
-  comfyLaunchCommand: 'H:\\AI\\ComfyUI\\venv\\Scripts\\python.exe H:\\AI\\ComfyUI\\ComfyUI\\main.py --listen 127.0.0.1 --port 8188 --preview-method none',
+  comfyLaunchCommand: '',
   comfyRestartTimeoutMs: 90_000,
   comfyClipGguf: '',
   comfyVae: 'qwen_image_vae.safetensors',
-  comfyModelsDir: 'H:/AI/ComfyUI/ComfyUI/models',
+  comfyModelsDir: '',
   comfyLora: '',
   comfyWorkflow: '',
-  comfyWorkflowDir: 'H:/AI/ComfyUI/workflows',
+  comfyWorkflowDir: '',
   comfyLoraStrength: 0.9,
   comfySteps: 8,
   comfyCfg: 1,
@@ -203,17 +226,16 @@ export const DEFAULTS: ImggenConfig = {
   comfyStallMsKrea2: 420_000,
   comfyDownscaleOnStall: true,
   onebotAutoDiscover: true,
-  snowlumaConfigDir: 'H:/肥鱼机器人/QQ Agent/resources/app/snowluma/config',
-  characterLoras: [
-    {
-      names: ['小涟', '小涟酱', '涟酱', '八云涟', '小鲸鱼', '大肥鱼', '涟', '本鲸'],
-      krea2: 'xiaolian_v3.safetensors',
-      anima: 'ds_whalemaid.safetensors',
-    },
-  ],
+  snowlumaConfigDir: '',
+  characterLoras: [],
   qqImageDir: '',
   copyToQqImageDir: true,
   comfyPlainPrompt: true,
+  comfyPromptDirector: 'auto',
+  directorBaseUrl: '',
+  directorModel: 'deepseek-chat',
+  directorApiKey: '',
+  directorApiKeySecret: 'IMGGEN_DIRECTOR_API_KEY',
   studioEnabled: true,
   studioPort: 8788,
 };
@@ -245,16 +267,18 @@ export function normalizeConfig(raw: unknown): ImggenConfig {
   if (Array.isArray(r.characterLoras)) {
     c.characterLoras = (r.characterLoras as unknown[])
       .map((x) => {
-        const o = (x ?? {}) as { names?: unknown; krea2?: unknown; anima?: unknown };
+        const o = (x ?? {}) as { names?: unknown; krea2?: unknown; anima?: unknown; moss?: unknown; strength?: unknown };
         const names = Array.isArray(o.names) ? o.names.map((n) => String(n).trim()).filter(Boolean) : [];
         if (!names.length) return null;
         return {
           names,
           krea2: typeof o.krea2 === 'string' && o.krea2.trim() ? o.krea2.trim() : undefined,
           anima: typeof o.anima === 'string' && o.anima.trim() ? o.anima.trim() : undefined,
+          moss: typeof o.moss === 'string' && o.moss.trim() ? o.moss.trim() : undefined,
+          strength: typeof o.strength === 'number' && Number.isFinite(o.strength) ? o.strength : undefined,
         };
       })
-      .filter((x): x is { names: string[]; krea2?: string; anima?: string } => !!x);
+      .filter((x): x is { names: string[]; krea2?: string; anima?: string; moss?: string; strength?: number } => !!x);
   }
   str('qqImageDir');
   if (typeof r.copyToQqImageDir === 'boolean') c.copyToQqImageDir = r.copyToQqImageDir;
@@ -271,9 +295,12 @@ export function normalizeConfig(raw: unknown): ImggenConfig {
   str('onebotToken');
   str('onebotTokenSecret');
   str('comfyUrl');
-  if (r.comfyArch === 'krea2' || r.comfyArch === 'anima') c.comfyArch = r.comfyArch;
+  if (r.comfyArch === 'krea2' || r.comfyArch === 'anima' || r.comfyArch === 'moss') c.comfyArch = r.comfyArch;
   str('comfyAnimaUnet');
   str('comfyAnimaClip');
+  str('comfyMossUnet');
+  str('comfyMossClip');
+  str('comfyMossVae');
   str('comfyUnet');
   str('comfyClip');
   // 0.4.2 的旧字段 comfyTemplateTriggers 不再读取：那时默认是 artists，
@@ -317,9 +344,22 @@ export function normalizeConfig(raw: unknown): ImggenConfig {
     c.comfyCfg = Math.min(20, Math.max(0, r.comfyCfg));
   }
   if (typeof r.comfyStallMs === 'number' && Number.isFinite(r.comfyStallMs)) {
-    c.comfyStallMs = Math.min(900_000, Math.max(60_000, Math.round(r.comfyStallMs)));
+    const v = Math.round(r.comfyStallMs);
+    c.comfyStallMs = v <= 0 ? 0 : Math.min(900_000, Math.max(60_000, v));
+  }
+  if (typeof r.comfyStallMsKrea2 === 'number' && Number.isFinite(r.comfyStallMsKrea2)) {
+    c.comfyStallMsKrea2 = Math.min(1_800_000, Math.max(120_000, Math.round(r.comfyStallMsKrea2)));
   }
   if (typeof r.comfyPlainPrompt === 'boolean') c.comfyPlainPrompt = r.comfyPlainPrompt;
+  if (r.comfyPromptDirector === 'auto' || r.comfyPromptDirector === 'local' || r.comfyPromptDirector === 'llm' || r.comfyPromptDirector === 'off') {
+    c.comfyPromptDirector = r.comfyPromptDirector;
+  }
+  str('directorBaseUrl');
+  str('directorModel');
+  str('directorApiKey');
+  str('directorApiKeySecret');
+  if (!c.directorModel) c.directorModel = DEFAULTS.directorModel;
+  if (!c.directorApiKeySecret) c.directorApiKeySecret = DEFAULTS.directorApiKeySecret;
   if (typeof r.comfyAutoRetry === 'number' && Number.isFinite(r.comfyAutoRetry)) {
     c.comfyAutoRetry = Math.min(3, Math.max(0, Math.round(r.comfyAutoRetry)));
   }
@@ -368,16 +408,24 @@ export function listComfyLoras(modelsDir: string): string[] {
   return [];
 }
 
-/** 列出工作流模板目录里的 *.json（只要文件名）。 */
+/** 递归列出工作流模板目录里的 *.json（跳过 _停用），返回相对路径。 */
 export function listComfyWorkflows(dir: string): string[] {
   const d = String(dir || '').trim();
   if (!d) return [];
   try {
     const abs = isAbsolute(d) ? d : resolve(d);
     if (!existsSync(abs)) return [];
-    return readdirSync(abs)
-      .filter((f) => f.toLowerCase().endsWith('.json'))
-      .sort((a, b) => a.localeCompare(b));
+    const out: string[] = [];
+    const walk = (cur: string, prefix: string): void => {
+      for (const ent of readdirSync(cur, { withFileTypes: true })) {
+        if (ent.name.startsWith('.') || ent.name === '_停用') continue;
+        const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
+        if (ent.isDirectory()) walk(join(cur, ent.name), rel);
+        else if (ent.isFile() && ent.name.toLowerCase().endsWith('.json')) out.push(rel);
+      }
+    };
+    walk(abs, '');
+    return out.sort((a, b) => a.localeCompare(b));
   } catch {
     return [];
   }
@@ -436,6 +484,9 @@ export const FIELD_META: Record<string, FieldMeta> = {
   },
   comfyAnimaUnet: { title: 'Anima 主模型', description: 'models/diffusion_models 里的文件名，例如 anima-base-v1.0.safetensors' },
   comfyAnimaClip: { title: 'Anima 文本编码器', description: 'models/text_encoders 里的 Qwen-3 0.6B，例如 qwen_3_06b_base.safetensors' },
+  comfyMossUnet: { title: 'MOSS 主模型', description: 'models/diffusion_models 里的文件名，例如 moss_image_sft_int8_convrot.safetensors' },
+  comfyMossClip: { title: 'MOSS 文本编码器', description: 'models/text_encoders 里的 Qwen3.5-9B，例如 qwen3.5_9b_w4a8_gptq.safetensors' },
+  comfyMossVae: { title: 'MOSS VAE', description: 'models/vae 里的文件名，例如 flux2-vae.safetensors' },
   comfyUnet: { title: '主模型文件名', description: 'models/unet 或 models/diffusion_models 里的文件名，例如 krea2_turbo-Q4_K_M.gguf' },
   comfyClipGguf: {
     title: 'Krea2 用的 GGUF 文本编码器',
@@ -500,6 +551,27 @@ export const FIELD_META: Record<string, FieldMeta> = {
     title: '本地纯提示词模式',
     description: '开（默认）：走本地 ComfyUI 时把 prompt 原样提交——不套【画面】【神态】这些分节，也不加参考图说明，桌宠自己写完整英文提示词。关：仍然用云端那套中文 compose',
   },
+  comfyPromptDirector: {
+    title: 'Krea2 提示词导演',
+    description: '自动把简短想法/标签扩写成 Krea2 擅长的自然语言长段（含 50mm 防畸变镜头与光线材质）：auto=配了 AI 接口就走 AI，否则本地秒级扩写；local=只走本地；llm=优先 AI；off=关闭',
+    enum: ['auto', 'local', 'llm', 'off'],
+  },
+  directorBaseUrl: {
+    title: '提示词导演 API 地址',
+    description: '可选：填 OpenAI 兼容接口地址（如 https://api.deepseek.com/v1 或中转 /v1），留空则只用本地导演',
+  },
+  directorModel: {
+    title: '提示词导演模型名',
+    description: '可选：如 deepseek-chat 或 gemini-2.5-flash，默认 deepseek-chat',
+  },
+  directorApiKey: {
+    title: '提示词导演 API Key',
+    description: '可选：填在这里明文保存，或留空走下方环境变量名',
+  },
+  directorApiKeySecret: {
+    title: '提示词导演 Key 变量名',
+    description: '环境变量名，默认 IMGGEN_DIRECTOR_API_KEY',
+  },
   comfyStallMs: {
     title: '卡住多久自动重提（毫秒）',
     description: '显存抖动时会卡在 Model Initializing，设 300000 表示卡 300 秒就中断重跑',
@@ -529,16 +601,16 @@ export const FIELD_META: Record<string, FieldMeta> = {
   snowlumaConfigDir: {
     title: 'SnowLuma 配置目录',
     description: '里面有 onebot_<账号>.json 的那个目录；自动跟随会从这里读 httpServers 的端口与 token',
-    'x-path': { kind: 'dir' },
+    'x-path': { kind: 'directory' },
   },
   characterLoras: {
     title: '角色 → LoRA 对应表',
-    description: '填了 characters 就按这张表自动挑 LoRA。每项形如 {"names":["小涟"],"krea2":"xiaolian_v3.safetensors","anima":"ds_whalemaid.safetensors"}',
+    description: '填了 characters 就按这张表自动挑 LoRA。每项形如 {"names":["小涟"],"krea2":"xiaolian_v3.safetensors","anima":"ds_whalemaid.safetensors","moss":"MOSS\\\\DeepseekChan_Moss-000006.safetensors"}',
   },
   qqImageDir: {
     title: 'QQ 图片库目录',
     description: '出图后复制一份到这里，桌宠就能直接用 [图片:文件名] 发群。留空=自动读 QQ 世界的 imageDir',
-    'x-path': { kind: 'dir' },
+    'x-path': { kind: 'directory' },
   },
   copyToQqImageDir: {
     title: '出图后复制到 QQ 图片库',

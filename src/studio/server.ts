@@ -1,12 +1,12 @@
 /**
  * 生图工作室的本地网页服务（只监听 127.0.0.1）。
  *
- * 为什么要在扩展里起这个：参考库是文件夹 + entry.json，靠手改 JSON 加素材太难受，
- * 靠聊天让模型加又看不见图。所以开一个本机页面，能看图、能拖图、能改词表、能试生成。
- * 它不出网：绑 127.0.0.1，读写范围限定在参考库目录和产物目录内。
+ * v0.5.0 双轨分流：
+ * - 云端模式：极简 API 设置（含测试连接与多档案）+ 上传人设卡 + 试画与画廊
+ * - 本地 ComfyUI 模式：三架构（Anima / Krea2 / MOSS）+ 多 LoRA 叠加 + 显存/队列控制 + UI 工作流导入转换 + 图生图重绘
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -15,6 +15,7 @@ import {
   addEntry,
   addImageToEntry,
   removeEntry,
+  removeImageFromEntry,
   scanLibrary,
   updateEntry,
   parseOutfitByContext,
@@ -22,16 +23,25 @@ import {
 } from '../library.ts';
 import { PRESET_GROUPS, defaultPresets, loadPresets, savePresets, type Presets } from '../presets.ts';
 import { resolveUrls } from '../providers.ts';
-import { loadSecretKey, maskKey, saveSecretKey } from '../secret.ts';
+import { listProfileKeyMasks, loadProfileKey, loadSecretKey, maskKey, saveSecretKey } from '../secret.ts';
 import { listComfyLoras, listComfyWorkflows, listComfyWorkflowsDetailed } from '../config.ts';
 import type { ImggenConfig } from '../config.ts';
+import type { LoraInfo } from '../lora-catalog.ts';
 
 const PAGE_FILE = fileURLToPath(new URL('./studio.html', import.meta.url));
 const MAX_BODY = 48 * 1024 * 1024;
 
 export interface StudioGenerateRequest {
-  /** 本次专用 LoRA（可选）。 */
   lora?: string;
+  loras?: Array<{ file: string; strength?: number }>;
+  workflow?: string;
+  arch?: 'krea2' | 'anima' | 'moss';
+  negative?: string;
+  steps?: number;
+  cfgScale?: number;
+  sampler?: string;
+  scheduler?: string;
+  seed?: number;
   prompt: string;
   situation?: string;
   expression?: string;
@@ -57,18 +67,30 @@ export interface StudioGenerateResult {
 
 export interface StudioDeps {
   getConfig(): ImggenConfig;
-  /** 生效配置（含档案覆盖、协议端自动跟随）；没有就退回 getConfig。 */
   getEffectiveConfig?(): ImggenConfig;
-  /** 当前后端：cloud = 走接口，local = 走本机 ComfyUI。 */
   getBackend?(): 'cloud' | 'local';
   setBackend?(b: 'cloud' | 'local'): void;
-  /** 读本地出图偏好（LoRA / 工作流）。 */
-  getComfyPref?(): { comfyLora?: string; comfyWorkflow?: string; activeProfile?: string };
+  getComfyPref?(): {
+    comfyLora?: string;
+    comfyLoras?: Array<{ file: string; strength?: number }>;
+    comfyWorkflow?: string;
+    comfyArch?: string;
+    activeProfile?: string;
+  };
   getProfiles?(): Array<{ name: string; profile: Record<string, unknown>; active: boolean }>;
   useProfile?(name: string): unknown;
-  saveProfile?(name: string): unknown;
-  /** 改本地出图偏好（LoRA / 工作流 / 本地模型架构）。 */
-  setComfyPref?(patch: { comfyLora?: string; comfyWorkflow?: string; comfyArch?: string }): unknown;
+  saveProfile?(name: string, patch: Record<string, unknown>, key?: string): unknown;
+  removeProfile?(name: string): unknown;
+  setComfyPref?(patch: { comfyLora?: string; comfyLoras?: Array<{ file: string; strength?: number }>; comfyWorkflow?: string; comfyArch?: string }): unknown;
+  loraCatalog?(): LoraInfo[];
+  workflowDetail?(name: string): string;
+  importWorkflow?(filename: string, jsonText: string): { savedName: string; arch: string; convertedFromUi: boolean; summary: unknown };
+  comfyLive?(): Promise<{ online: boolean; comfyVersion?: string; gpuName?: string; vramTotal?: number; vramFree?: number; running: number; pending: number; residentArch: string }>;
+  comfyFree?(): Promise<boolean>;
+  comfyInterrupt?(): Promise<boolean>;
+  comfyRestart?(): Promise<{ ok: boolean; detail: string }>;
+  testCloud?(patch: Partial<ImggenConfig>, key?: string): Promise<{ ok: boolean; detail: string }>;
+  redraw?(req: { file: string; prompt: string; denoise?: number; lora?: string; loras?: Array<{ file: string; strength?: number }> }): Promise<StudioGenerateResult>;
   libraryRoot(): string;
   saveDir(): string;
   presetsFile(): string;
@@ -137,58 +159,56 @@ function decodeDataUrl(dataUrl: string): { bytes: Buffer; ext: string } | null {
   }
 }
 
-/** 把页面上传的 data URL 落到临时文件，交给 library 去复制。文件名保持原样（放到按请求分开的子目录里避重名）。 */
-function materialize(name: string, dataUrl: string, outDir: string): string | null {
+function materialize(name: string, dataUrl: string, tempDir: string): string | null {
   const decoded = decodeDataUrl(dataUrl);
   if (!decoded) return null;
-  const safe = String(name || 'upload').replace(/[\\/:*?"<>|]/g, '_');
-  const base = safe.replace(/\.[^.]*$/, '') || 'upload';
-  const dir = join(outDir, Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8));
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, base + '.' + decoded.ext);
+  const clean = (name || 'upload.' + decoded.ext).replace(/[\\/:*?"<>|]/g, '_');
+  const sub = join(tempDir, Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6));
+  mkdirSync(sub, { recursive: true });
+  const file = join(sub, clean);
   writeFileSync(file, decoded.bytes);
   return file;
 }
 
-function outputsOf(dir: string, limit = 60): Array<{ name: string; path: string; mtime: number }> {
+function cleanupTempFiles(files: string[]): void {
+  for (const f of files) {
+    try { if (existsSync(f)) unlinkSync(f); } catch { /* ignore */ }
+  }
+}
+
+function outputsOf(root: string, limit = 60): Array<{ name: string; path: string; mtime: number }> {
   const out: Array<{ name: string; path: string; mtime: number }> = [];
-  const walk = (d: string, depth: number): void => {
-    let names: string[] = [];
-    try {
-      names = readdirSync(d);
-    } catch {
-      return;
-    }
-    for (const n of names) {
-      const full = join(d, n);
+  const walk = (dir: string, depth: number): void => {
+    let list: string[];
+    try { list = readdirSync(dir); } catch { return; }
+    for (const entry of list) {
+      const full = join(dir, entry);
       let st;
-      try {
-        st = statSync(full);
-      } catch {
-        continue;
-      }
+      try { st = statSync(full); } catch { continue; }
       if (st.isDirectory()) {
         if (depth < 2) walk(full, depth + 1);
         continue;
       }
-      if (!MIME[extname(n).toLowerCase()]) continue;
-      out.push({ name: n, path: full, mtime: st.mtimeMs });
+      if (!/\.(png|jpe?g|webp|gif)$/i.test(entry)) continue;
+      out.push({ name: entry, path: full, mtime: st.mtimeMs });
     }
   };
-  walk(dir, 0);
+  walk(root, 0);
   return out.sort((a, b) => b.mtime - a.mtime).slice(0, limit);
 }
 
 export class StudioServer {
-  /** 优先用「生效配置」：协议端地址自动跟随、档案覆盖都在里面。 */
-  private effectiveConfig(): ImggenConfig {
-    return this.deps.getEffectiveConfig ? this.deps.getEffectiveConfig() : this.deps.getConfig();
-  }
-
+  private readonly deps: StudioDeps;
   private server: Server | null = null;
   private port = 0;
 
-  constructor(private readonly deps: StudioDeps) {}
+  constructor(deps: StudioDeps) {
+    this.deps = deps;
+  }
+
+  private effectiveConfig(): ImggenConfig {
+    return this.deps.getEffectiveConfig ? this.deps.getEffectiveConfig() : this.deps.getConfig();
+  }
 
   get url(): string | null {
     return this.server && this.port ? 'http://127.0.0.1:' + this.port : null;
@@ -204,7 +224,6 @@ export class StudioServer {
     });
     this.server = server;
 
-    // 先试配置端口后面的 12 个，全被占用再用系统分配的空闲端口（port 0）。
     const candidates = [...Array.from({ length: 12 }, (_, i) => preferredPort + i), 0];
     for (const port of candidates) {
       const ok = await new Promise<boolean>((resolveTry) => {
@@ -225,7 +244,6 @@ export class StudioServer {
         server.listen(port, '127.0.0.1');
       });
       if (ok) {
-        // port 为 0 时由系统挑，真实端口要从 server.address() 里读。
         const addr = server.address();
         this.port = typeof addr === 'object' && addr ? addr.port : port;
         server.on('error', (e) => this.deps.log?.('工作室服务出错', { error: String(e) }));
@@ -269,6 +287,7 @@ export class StudioServer {
 
     if (req.method === 'GET' && path === '/api/backend') {
       const cfg = this.effectiveConfig();
+      const wfs = listComfyWorkflowsDetailed(cfg.comfyWorkflowDir);
       json(res, 200, {
         backend: this.deps.getBackend?.() ?? 'cloud',
         requestStyle: cfg.requestStyle,
@@ -276,39 +295,78 @@ export class StudioServer {
         comfyUrl: cfg.comfyUrl,
         comfyArch: cfg.comfyArch ?? 'krea2',
         comfyUnet: cfg.comfyUnet,
-        comfyLora: this.comfyValue(cfg, "comfyLora"),
-        comfyWorkflow: this.comfyValue(cfg, "comfyWorkflow"),
+        comfyLora: this.comfyValue(cfg, 'comfyLora'),
+        comfyLoras: this.deps.getComfyPref?.()?.comfyLoras ?? [],
+        comfyWorkflow: this.comfyValue(cfg, 'comfyWorkflow'),
+        comfyWorkflowDir: cfg.comfyWorkflowDir,
         comfyLoraStrength: cfg.comfyLoraStrength,
-        comfyLoras: listComfyLoras(cfg.comfyModelsDir),
-          comfyWorkflows: listComfyWorkflows(cfg.comfyWorkflowDir),
-          comfyWorkflowArchs: Object.fromEntries(listComfyWorkflowsDetailed(cfg.comfyWorkflowDir).map((w) => [w.name, w.arch])),
-          profiles: this.deps.getProfiles?.() ?? [],
-          activeProfile: this.comfyPrefValue("activeProfile"),
+        comfyLorasList: listComfyLoras(cfg.comfyModelsDir),
+        comfyWorkflows: wfs.map((w) => w.name),
+        comfyWorkflowArchs: Object.fromEntries(wfs.map((w) => [w.name, w.arch])),
+        profiles: this.deps.getProfiles?.() ?? [],
+        activeProfile: this.comfyPrefValue('activeProfile'),
       });
       return;
     }
 
     if (req.method === 'POST' && path === '/api/backend') {
-      const body = await readJson<{ backend?: string; comfyLora?: string; comfyWorkflow?: string; comfyArch?: string; profile?: string; saveProfile?: string }>(req);
-      const patch: { comfyLora?: string; comfyWorkflow?: string; comfyArch?: string } = {};
+      const body = await readJson<{
+        backend?: string;
+        comfyLora?: string;
+        comfyLoras?: Array<{ file: string; strength?: number }>;
+        comfyWorkflow?: string;
+        comfyArch?: string;
+        profile?: string;
+        saveProfile?: string;
+        removeProfile?: string;
+        profilePatch?: Record<string, unknown>;
+        apiKey?: string;
+      }>(req);
+      const patch: {
+        comfyLora?: string;
+        comfyLoras?: Array<{ file: string; strength?: number }>;
+        comfyWorkflow?: string;
+        comfyArch?: string;
+      } = {};
       if (typeof body.comfyLora === 'string') patch.comfyLora = body.comfyLora;
+      if (Array.isArray(body.comfyLoras)) patch.comfyLoras = body.comfyLoras;
       if (typeof body.comfyWorkflow === 'string') patch.comfyWorkflow = body.comfyWorkflow;
       if (typeof body.comfyArch === 'string') {
         const a = body.comfyArch.trim().toLowerCase();
-        if (a !== 'krea2' && a !== 'anima') {
-          json(res, 400, { ok: false, error: 'comfyArch 只能是 krea2 或 anima' });
+        if (a !== 'krea2' && a !== 'anima' && a !== 'moss') {
+          json(res, 400, { ok: false, error: 'comfyArch 只能是 krea2、anima 或 moss' });
           return;
         }
         patch.comfyArch = a;
       }
 
-    // 档案：整组切换 / 把当前设置存成档案
-    if (typeof body.profile === 'string' && body.profile.trim()) {
-      this.deps.useProfile?.(body.profile.trim());
-    }
-    if (typeof body.saveProfile === 'string' && body.saveProfile.trim()) {
-      this.deps.saveProfile?.(body.saveProfile.trim());
-    }
+      let didSomething = false;
+      if (typeof body.profile === 'string' && body.profile.trim()) {
+        this.deps.useProfile?.(body.profile.trim());
+        didSomething = true;
+      }
+      if (typeof body.saveProfile === 'string' && body.saveProfile.trim()) {
+        const ef = this.effectiveConfig();
+        const mergedPatch: Record<string, unknown> = {
+          backend: body.backend ?? this.deps.getBackend?.() ?? 'cloud',
+          endpoint: ef.endpoint,
+          model: ef.model,
+          refMode: ef.refMode,
+          size: ef.size,
+          comfyUrl: ef.comfyUrl,
+          comfyArch: ef.comfyArch,
+          comfyWorkflow: ef.comfyWorkflow,
+          comfyLora: ef.comfyLora,
+          comfyLoraStrength: ef.comfyLoraStrength,
+          ...(body.profilePatch ?? {}),
+        };
+        this.deps.saveProfile?.(body.saveProfile.trim(), mergedPatch, typeof body.apiKey === 'string' ? body.apiKey : undefined);
+        didSomething = true;
+      }
+      if (typeof body.removeProfile === 'string' && body.removeProfile.trim()) {
+        this.deps.removeProfile?.(body.removeProfile.trim());
+        didSomething = true;
+      }
 
       if (body.backend !== undefined) {
         const b = body.backend;
@@ -317,6 +375,7 @@ export class StudioServer {
           return;
         }
         this.deps.setBackend?.(b);
+        didSomething = true;
       }
       if (Object.keys(patch).length) {
         if (!this.deps.setComfyPref) {
@@ -324,9 +383,10 @@ export class StudioServer {
           return;
         }
         this.deps.setComfyPref(patch);
+        didSomething = true;
       }
-      if (body.backend === undefined && !Object.keys(patch).length) {
-        json(res, 400, { ok: false, error: '没给要改的东西（backend / comfyLora / comfyWorkflow）' });
+      if (!didSomething) {
+        json(res, 400, { ok: false, error: '没给要改的东西' });
         return;
       }
       json(res, 200, { ok: true, backend: this.deps.getBackend?.() ?? 'cloud', ...patch });
@@ -339,8 +399,18 @@ export class StudioServer {
     }
 
     if (req.method === 'GET' && path === '/api/secret') {
-      const saved = loadSecretKey(this.deps.saveDir());
-      json(res, 200, { set: !!saved, masked: maskKey(saved), fromEnv: !saved && !!process.env[this.deps.getConfig().apiKeySecret ?? ''] });
+      const cfg = this.effectiveConfig();
+      const active = this.comfyPrefValue('activeProfile');
+      const profileKey = active ? loadProfileKey(this.deps.saveDir(), active) : '';
+      const globalKey = loadSecretKey(this.deps.saveDir());
+      const envKey = process.env[cfg.apiKeySecret ?? ''] ?? '';
+      const effectiveKey = profileKey || cfg.apiKey || globalKey || envKey;
+      json(res, 200, {
+        set: !!effectiveKey,
+        masked: maskKey(effectiveKey),
+        fromEnv: !profileKey && !cfg.apiKey && !globalKey && !!envKey,
+        profileKeys: listProfileKeyMasks(this.deps.saveDir()),
+      });
       return;
     }
 
@@ -349,6 +419,96 @@ export class StudioServer {
       const key = String(body.key ?? '').trim();
       saveSecretKey(this.deps.saveDir(), key);
       json(res, 200, { ok: true, set: !!key, masked: maskKey(key) });
+      return;
+    }
+
+    if (req.method === 'POST' && path === '/api/cloud/test') {
+      if (!this.deps.testCloud) {
+        json(res, 501, { ok: false, detail: '不支持测试连接' });
+        return;
+      }
+      const body = await readJson<{ endpoint?: string; model?: string; refMode?: ImggenConfig['refMode']; requestStyle?: ImggenConfig['requestStyle']; size?: string; key?: string }>(req);
+      const resTest = await this.deps.testCloud(
+        {
+          ...(body.endpoint ? { endpoint: body.endpoint } : {}),
+          ...(body.model ? { model: body.model } : {}),
+          ...(body.refMode ? { refMode: body.refMode } : {}),
+          ...(body.requestStyle ? { requestStyle: body.requestStyle } : {}),
+          ...(body.size ? { size: body.size } : {}),
+        },
+        body.key,
+      );
+      json(res, 200, resTest);
+      return;
+    }
+
+    if (req.method === 'GET' && path === '/api/comfy/live') {
+      if (!this.deps.comfyLive) {
+        json(res, 200, { online: false, running: 0, pending: 0, residentArch: '' });
+        return;
+      }
+      const live = await this.deps.comfyLive();
+      json(res, 200, live);
+      return;
+    }
+
+    if (req.method === 'POST' && path === '/api/comfy/free') {
+      const ok = await (this.deps.comfyFree?.() ?? Promise.resolve(false));
+      json(res, 200, { ok });
+      return;
+    }
+
+    if (req.method === 'POST' && path === '/api/comfy/interrupt') {
+      const ok = await (this.deps.comfyInterrupt?.() ?? Promise.resolve(false));
+      json(res, 200, { ok });
+      return;
+    }
+
+    if (req.method === 'POST' && path === '/api/comfy/restart') {
+      const r = await (this.deps.comfyRestart?.() ?? Promise.resolve({ ok: false, detail: '不支持重启' }));
+      json(res, 200, r);
+      return;
+    }
+
+    if (req.method === 'GET' && path === '/api/lora-preview') {
+      const name = url.searchParams.get('name') ?? '';
+      const catalog = this.deps.loraCatalog?.() ?? [];
+      const hit = catalog.find((x) => x.name === name || x.name.replace(/\\/g, '/') === name.replace(/\\/g, '/'));
+      if (!hit?.preview || !existsSync(hit.preview)) {
+        json(res, 404, { ok: false, error: '无预览图' });
+        return;
+      }
+      const modelsDir = this.effectiveConfig().comfyModelsDir;
+      if (modelsDir && !isInside(modelsDir, hit.preview)) {
+        json(res, 403, { ok: false, error: '禁止越权读取' });
+        return;
+      }
+      const mime = MIME[extname(hit.preview).toLowerCase()] ?? 'image/png';
+      const bytes = readFileSync(hit.preview);
+      res.writeHead(200, { 'content-type': mime, 'cache-control': 'max-age=300', 'content-length': bytes.length });
+      res.end(bytes);
+      return;
+    }
+
+    if (req.method === 'GET' && path === '/api/workflows/detail') {
+      const name = url.searchParams.get('name') ?? '';
+      const detail = this.deps.workflowDetail ? this.deps.workflowDetail(name) : '';
+      json(res, 200, { ok: true, detail });
+      return;
+    }
+
+    if (req.method === 'POST' && path === '/api/workflows/import') {
+      if (!this.deps.importWorkflow) {
+        json(res, 501, { ok: false, error: '当前版本不支持导入工作流' });
+        return;
+      }
+      const body = await readJson<{ filename: string; content: string }>(req);
+      if (!body.filename || !body.content) {
+        json(res, 400, { ok: false, error: '缺文件名或工作流 JSON 内容' });
+        return;
+      }
+      const r = this.deps.importWorkflow(body.filename, body.content);
+      json(res, 200, { ok: true, ...r });
       return;
     }
 
@@ -366,6 +526,7 @@ export class StudioServer {
         expressions?: string;
         defaultOutfit?: string;
         outfitByContext?: unknown;
+        loras?: Record<string, { file: string; strength?: number; trigger?: string }>;
         aliases?: string;
         tags?: string;
         files?: Array<{ name: string; dataUrl: string }>;
@@ -378,19 +539,24 @@ export class StudioServer {
         .map((f) => materialize(f.name, f.dataUrl, tmp))
         .filter((f): f is string => !!f);
       const problems: string[] = [];
-      const id = addEntry(this.deps.libraryRoot(), {
-        category: body.category,
-        name,
-        desc: body.desc ?? '',
-        persona: body.persona ?? '',
-        expressions: body.expressions ?? '',
-        defaultOutfit: body.defaultOutfit ?? '',
-        outfitByContext: parseOutfitByContext(body.outfitByContext),
-        aliases: String(body.aliases ?? '').split(/[,，、]/).map((s) => s.trim()).filter(Boolean),
-        tags: String(body.tags ?? '').split(/[,，、]/).map((s) => s.trim()).filter(Boolean),
-        images: files,
-      }, problems);
-      json(res, 200, { ok: true, id, problems });
+      try {
+        const id = addEntry(this.deps.libraryRoot(), {
+          category: body.category,
+          name,
+          desc: body.desc ?? '',
+          persona: body.persona ?? '',
+          expressions: body.expressions ?? '',
+          defaultOutfit: body.defaultOutfit ?? '',
+          outfitByContext: parseOutfitByContext(body.outfitByContext),
+          loras: body.loras,
+          aliases: String(body.aliases ?? '').split(/[,，、]/).map((s) => s.trim()).filter(Boolean),
+          tags: String(body.tags ?? '').split(/[,，、]/).map((s) => s.trim()).filter(Boolean),
+          images: files,
+        }, problems);
+        json(res, 200, { ok: true, id, problems });
+      } finally {
+        cleanupTempFiles(files);
+      }
       return;
     }
 
@@ -410,14 +576,28 @@ export class StudioServer {
       const body = await readJson<{ category: Category; id: string; files: Array<{ name: string; dataUrl: string }> }>(req);
       if (!CATEGORIES.includes(body.category)) throw new Error('分类不对');
       const tmp = join(tmpdir(), 'imggen-studio');
+      const created: string[] = [];
       const added: string[] = [];
-      for (const f of body.files ?? []) {
-        const file = materialize(f.name, f.dataUrl, tmp);
-        if (!file) continue;
-        const saved = addImageToEntry(this.deps.libraryRoot(), body.category, body.id, file);
-        if (saved) added.push(saved);
+      try {
+        for (const f of body.files ?? []) {
+          const file = materialize(f.name, f.dataUrl, tmp);
+          if (!file) continue;
+          created.push(file);
+          const saved = addImageToEntry(this.deps.libraryRoot(), body.category, body.id, file);
+          if (saved) added.push(saved);
+        }
+        json(res, 200, { ok: true, added });
+      } finally {
+        cleanupTempFiles(created);
       }
-      json(res, 200, { ok: true, added });
+      return;
+    }
+
+    if (req.method === 'POST' && path === '/api/library/image/remove') {
+      const body = await readJson<{ category: Category; id: string; file: string }>(req);
+      if (!CATEGORIES.includes(body.category)) throw new Error('分类不对');
+      const ok = removeImageFromEntry(this.deps.libraryRoot(), body.category, body.id, body.file);
+      json(res, 200, { ok });
       return;
     }
 
@@ -462,10 +642,32 @@ export class StudioServer {
       return;
     }
 
+    if (req.method === 'POST' && path === '/api/redraw') {
+      if (!this.deps.redraw) {
+        json(res, 501, { ok: false, message: '不支持图生图重绘' });
+        return;
+      }
+      const body = await readJson<{ file: string; prompt: string; denoise?: number; lora?: string; loras?: Array<{ file: string; strength?: number }> }>(req);
+      const result = await this.deps.redraw(body);
+      json(res, 200, result);
+      return;
+    }
+
+    if (req.method === 'POST' && path === '/api/outputs/delete') {
+      const body = await readJson<{ path: string }>(req);
+      const target = String(body.path ?? '').trim();
+      if (!target || !isInside(this.deps.saveDir(), target) || !existsSync(target)) {
+        json(res, 404, { ok: false, error: '文件不存在或无权删除' });
+        return;
+      }
+      unlinkSync(target);
+      json(res, 200, { ok: true });
+      return;
+    }
+
     json(res, 404, { ok: false, error: '没有这个接口：' + path });
   }
 
-  /** 偏好优先，其次设置页。 */
   private comfyPrefValue(key: 'activeProfile'): string {
     const pref = this.deps.getComfyPref?.();
     return String((pref as Record<string, unknown> | undefined)?.[key] ?? '');
@@ -494,29 +696,59 @@ export class StudioServer {
         expressions: e.expressions,
         defaultOutfit: e.defaultOutfit,
         outfitByContext: e.outfitByContext,
+        loras: e.loras ?? {},
+        cover: e.cover,
         loose: e.loose,
         images: e.images.map((n) => '/api/image?path=' + encodeURIComponent(join(e.dir, n))),
+        imageNames: e.images,
       }));
     }
+    const wfs = listComfyWorkflowsDetailed(cfg.comfyWorkflowDir);
+    const catalog = (this.deps.loraCatalog?.() ?? []).map((x) => ({
+      name: x.name,
+      arch: x.arch,
+      trigger: x.trigger,
+      mainTrigger: x.mainTrigger,
+      dim: x.dim,
+      size: x.size,
+      hasPreview: !!x.preview,
+      previewUrl: x.preview ? '/api/lora-preview?name=' + encodeURIComponent(x.name) : '',
+    }));
+    const active = this.comfyPrefValue('activeProfile');
+    const profileKey = active ? loadProfileKey(this.deps.saveDir(), active) : '';
+    const globalKey = loadSecretKey(this.deps.saveDir());
+    const envKey = process.env[cfg.apiKeySecret ?? ''] ?? '';
+    const effectiveKey = profileKey || cfg.apiKey || globalKey || envKey;
+
     return {
       config: {
         model: cfg.model,
         endpoint: cfg.endpoint,
+        requestStyle: cfg.requestStyle,
         backend,
         comfyUrl: cfg.comfyUrl,
+        comfyArch: cfg.comfyArch ?? 'krea2',
         comfyUnet: cfg.comfyUnet,
-        comfyLora: this.comfyValue(cfg, "comfyLora"),
-        comfyWorkflow: this.comfyValue(cfg, "comfyWorkflow"),
+        comfyLora: this.comfyValue(cfg, 'comfyLora'),
+        comfyLoras: this.deps.getComfyPref?.()?.comfyLoras ?? [],
+        comfyWorkflow: this.comfyValue(cfg, 'comfyWorkflow'),
+        comfyWorkflowDir: cfg.comfyWorkflowDir,
         comfyLoraStrength: cfg.comfyLoraStrength,
-        comfyLoras: listComfyLoras(cfg.comfyModelsDir),
-          comfyWorkflows: listComfyWorkflows(cfg.comfyWorkflowDir),
-          profiles: this.deps.getProfiles?.() ?? [],
-          activeProfile: this.comfyPrefValue("activeProfile"),
-        // 面板里只填了域名也能用，但得让人看见实际会打到哪个地址，不然 404 没法查。
+        comfySteps: cfg.comfySteps,
+        comfyCfg: cfg.comfyCfg,
+        comfyNegative: cfg.comfyNegative,
+        comfyLorasList: listComfyLoras(cfg.comfyModelsDir),
+        comfyWorkflows: wfs.map((w) => w.name),
+        comfyWorkflowArchs: Object.fromEntries(wfs.map((w) => [w.name, w.arch])),
+        loraCatalog: catalog,
+        profiles: this.deps.getProfiles?.() ?? [],
+        activeProfile: active,
+        profileKeys: listProfileKeyMasks(this.deps.saveDir()),
         generateUrl: resolveUrls(cfg.endpoint).generate,
         editsUrl: resolveUrls(cfg.endpoint).edits,
         refMode: cfg.refMode,
-        hasKey: !!cfg.apiKey || !!loadSecretKey(this.deps.saveDir()) || !!process.env[cfg.apiKeySecret ?? ''],
+        hasKey: !!effectiveKey,
+        cloudKeyMasked: maskKey(effectiveKey),
         size: cfg.size,
         maxRefs: cfg.maxRefs,
         saveDir: this.deps.saveDir(),
@@ -526,6 +758,7 @@ export class StudioServer {
       presets,
       outputs: outputsOf(this.deps.saveDir()).map((o) => ({
         name: o.name,
+        path: o.path,
         url: '/api/image?path=' + encodeURIComponent(o.path),
         mtime: o.mtime,
       })),

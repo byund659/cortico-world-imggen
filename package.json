@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-imggen",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "type": "module",
   "description": "生图工具包：给桌宠画她现在的样子（做饭、出门买菜、按描述换造型），支持云端口与本机 ComfyUI，可与其他插件联动。",
   "license": "MIT",
@@ -20,7 +20,8 @@
     "发布说明-0.4.2.md",
     "更新公告-0.4.2.md",
     "发布说明-0.4.3.md",
-    "更新公告-0.4.3.md"
+    "更新公告-0.4.3.md",
+    "发布说明-0.5.0.md"
   ],
   "engines": {
     "node": ">=22"
@@ -29,14 +30,15 @@
     "access": "public"
   },
   "scripts": {
-    "describe": "node --experimental-transform-types --no-warnings scripts/gen-describe.mjs",
-    "test": "node --experimental-transform-types --no-warnings scripts/test-providers.mjs",
-    "test:library": "node --experimental-transform-types --no-warnings scripts/test-library.mjs",
-    "test:studio": "node --experimental-transform-types --no-warnings scripts/test-studio.mjs",
-    "smoke": "node --experimental-transform-types --no-warnings --import ./scripts/smoke-loader.mjs scripts/smoke.mjs",
-    "verify": "node --experimental-transform-types --no-warnings --import ./scripts/smoke-loader.mjs scripts/verify-framework.mjs",
-    "selftest": "node --experimental-transform-types --no-warnings scripts/selftest.mjs",
-    "release:check": "node --experimental-transform-types --no-warnings scripts/test-providers.mjs && node --experimental-transform-types --no-warnings scripts/test-library.mjs && node --experimental-transform-types --no-warnings scripts/test-studio.mjs"
+    "describe": "node --no-warnings scripts/gen-describe.mjs",
+    "test": "node --no-warnings scripts/test-providers.mjs",
+    "test:library": "node --no-warnings scripts/test-library.mjs",
+    "test:studio": "node --no-warnings scripts/test-studio.mjs",
+    "test:v050": "node --no-warnings scripts/test-v050.mjs",
+    "smoke": "node --no-warnings --import ./scripts/smoke-loader.mjs scripts/smoke.mjs",
+    "verify": "node --no-warnings --import ./scripts/smoke-loader.mjs scripts/verify-framework.mjs",
+    "selftest": "node --no-warnings scripts/selftest.mjs",
+    "release:check": "node --no-warnings scripts/test-providers.mjs && node --no-warnings scripts/test-library.mjs && node --no-warnings scripts/test-studio.mjs && node --no-warnings scripts/test-v050.mjs"
   },
   "keywords": [
     "cortico-world",
@@ -77,7 +79,7 @@
   "dependencies": {},
   "repository": {
     "type": "git",
-    "url": "https://github.com/cormini/cortico-world-imggen.git"
+    "url": "https://github.com/byund659/cortico-world-imggen.git"
   },
-  "homepage": "https://github.com/cormini/cortico-world-imggen#readme"
+  "homepage": "https://github.com/byund659/cortico-world-imggen#readme"
 }

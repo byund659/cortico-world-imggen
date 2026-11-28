@@ -48,7 +48,7 @@ const tools = world.tools();
 const names = tools.map((t) => t.name).sort().join(',');
 const declared = def.describe.tools.map((t) => t.name).sort().join(',');
 check(names === declared, 'tools() 与 describe.tools 不一致：' + names + ' vs ' + declared);
-check(tools.length === 6, '应该有 6 个工具，实际 ' + tools.length);
+check(tools.length === 7, '应该有 7 个工具，实际 ' + tools.length);
 
 // ── 提示词变量 ──
 const vars = world.envPromptVars();
@@ -118,7 +118,7 @@ if (studio) {
     check(state?.config?.libraryRoot?.includes('imggen-library'), '/api/state 应带库目录');
     const page = await fetch(studio + '/');
     const html = await page.text();
-    check(html.includes('生图工作室') && html.includes('/api/state'), '页面 HTML 不对');
+    check((html.includes('画师工作室') || html.includes('生图工作室')) && html.includes('/api/state'), '页面 HTML 不对');
     const bad = await fetch(studio + '/api/image?path=' + encodeURIComponent('C:\\Windows\\win.ini'));
     check(bad.status === 403, '页面不该能读库目录以外的文件，实际 ' + bad.status);
   } catch (e) {
@@ -141,4 +141,4 @@ if (problems.length) {
   for (const p of problems) console.log(' - ' + p);
   process.exit(1);
 }
-console.log('\n装配冒烟：全部通过（6 个工具 / 8 个提示词变量 / 库增删改查 / 工作室页面）');
+console.log('\n装配冒烟：全部通过（7 个工具 / 8 个提示词变量 / 库增删改查 / 工作室页面）');

@@ -18,8 +18,11 @@ const base = {
   comfyCfg: 1,
 };
 
-const ANIMA_TPL = WF_DIR + '/Anima-快速试构图-API.json';
-const KREA_TPL = WF_DIR + '/Krea2-BArtstyle-API.json';
+const detailed = listComfyWorkflowsDetailed(WF_DIR);
+const animaItem = detailed.find((w) => w.arch === 'anima');
+const kreaItem = detailed.find((w) => w.arch === 'krea2');
+const ANIMA_TPL = animaItem ? animaItem.path : WF_DIR + '/Anima-快速试构图-API.json';
+const KREA_TPL = kreaItem ? kreaItem.path : WF_DIR + '/Krea2-BArtstyle-API.json';
 const PROMPT = 'masterpiece, best quality, 1girl, solo, blue hair, white maid dress, sitting on floor, rainy window at night, warm lamp, anime style';
 
 console.log('\n=== A. anima + Anima 模板（应该成功）===');

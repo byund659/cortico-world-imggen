@@ -22,19 +22,23 @@ import {
   catalogText,
   findEntries,
   removeEntry,
+  removeImageFromEntry,
   scanLibrary,
   updateEntry,
   type Category,
+  type Entry,
   formatOutfitByContext,
   parseOutfitByContext,
 } from './library.ts';
 import { describeTarget, loginInfo, parseTarget, sendImages } from './onebot.ts';
 import { configGroupFor } from './panel.ts';
 import { keywordText, loadPresets, savePresets } from './presets.ts';
-import { freeComfyMemory, GenError, generateImages, pushGenNote, sniffImage, REDRAW_DENOISE_DEFAULT } from './providers.ts';
-import { detectResidentArch, findComfyPid, restartComfy } from './comfy-process.ts';
+import { freeComfyMemory, GenError, generateImages, resolveComfyArch, sniffImage, testCloudConnection, REDRAW_DENOISE_DEFAULT } from './providers.ts';
+import { enhancePrompt } from './prompt-director.ts';
+import { detectResidentArch, getComfyQueue, getComfySystemStats, interruptComfy, restartComfy } from './comfy-process.ts';
 import { findLora, formatLoraLine, scanLoraCatalog } from './lora-catalog.ts';
 import { archLabel, templateArch, type WorkflowArch } from './workflow-arch.ts';
+import { convertUiWorkflowToApi, isUiWorkflow } from './workflow-convert.ts';
 
 /** 从一个工作流文件的绝对/相对路径判断它属于哪个架构。 */function workflowArchOfFile(file: string): WorkflowArch {
   const name = basename(String(file ?? ''));
@@ -120,6 +124,16 @@ interface DrawOptions {
   characters?: string[];
   /** 本次专用 LoRA（覆盖档案里的）。 */
   lora?: string;
+  /** 本次多 LoRA 列表（优先于单 lora）。 */
+  loras?: Array<{ file: string; strength?: number } | string>;
+  workflow?: string;
+  arch?: 'krea2' | 'anima' | 'moss';
+  negative?: string;
+  steps?: number;
+  cfgScale?: number;
+  sampler?: string;
+  scheduler?: string;
+  seed?: number;
   outfits?: string[];
   scene?: string;
   props?: string[];
@@ -180,7 +194,8 @@ export class ImggenWorld implements World {
   private studioUrl: string | null = null;
   /** 后台出图任务表：本地出图慢，别把对话卡住。 */
   private jobs = new Map<string, DrawJob>();
-  private jobAbort: AbortController | null = null;
+  private jobAborts = new Map<string, AbortController>();
+  private drawQueue: Promise<void> = Promise.resolve();
 
   constructor(private readonly ctx: WorldContext<ImggenConfig>) {}
 
@@ -242,7 +257,7 @@ export class ImggenWorld implements World {
   /** 把当前设置存成档案；key 一起存进 secret 里。 */
   saveProfile(name: string, patch: Record<string, unknown>, key?: string) {
     const clean: Record<string, unknown> = {};
-    const strKeys = ['endpoint', 'model', 'size', 'comfyUrl', 'comfyWorkflow', 'comfyLora', 'comfyUnet', 'comfyClip', 'comfyVae'];
+    const strKeys = ['endpoint', 'model', 'requestStyle', 'size', 'comfyUrl', 'comfyArch', 'comfyWorkflow', 'comfyLora', 'comfyUnet', 'comfyClip', 'comfyVae'];
     const isLocal = patch.backend === 'local';
     const cloudOnly = new Set(['endpoint', 'model', 'refMode']);
     for (const k of strKeys) {
@@ -252,6 +267,7 @@ export class ImggenWorld implements World {
     if (patch.backend === 'local' || patch.backend === 'cloud') clean.backend = patch.backend;
     if (patch.refMode && ['auto', 'edits', 'json', 'none'].includes(String(patch.refMode))) clean.refMode = patch.refMode;
     if (typeof patch.comfyLoraStrength === 'number' && Number.isFinite(patch.comfyLoraStrength)) clean.comfyLoraStrength = patch.comfyLoraStrength;
+    if (Array.isArray(patch.comfyLoras)) clean.comfyLoras = patch.comfyLoras;
     const next = upsertProfile(this.backendFile(), name, clean as never);
     if (key) saveProfileKey(this.dir(), name, key);
     this.log?.info?.('存了后端档案', { name, fields: Object.keys(clean).length, withKey: !!key });
@@ -263,10 +279,11 @@ export class ImggenWorld implements World {
   }
 
   /** 出图用的配置：工作室/桌宠的偏好优先，其次是设置页。 */
-  /** 生效配置 + 本次专用 LoRA（给了就覆盖档案里的）。 */
-  private effectiveCfgWith(lora?: string): ImggenConfig {
+  private effectiveCfgWith(opts?: { lora?: string; workflow?: string; arch?: 'krea2' | 'anima' | 'moss' }): ImggenConfig {
     const ef = this.effectiveCfg();
-    const want = String(lora ?? '').trim();
+    if (opts?.arch) ef.comfyArch = opts.arch;
+    if (opts?.workflow !== undefined && String(opts.workflow).trim()) ef.comfyWorkflow = String(opts.workflow).trim();
+    const want = String(opts?.lora ?? '').trim();
     if (want) ef.comfyLora = want;
     return ef;
   }
@@ -279,7 +296,7 @@ export class ImggenWorld implements World {
     // 档案里的覆盖项先铺上去（后端各自的接口/模型/参数互不污染）
     const ov = activeOverrides(pref);
     for (const [k, v] of Object.entries(ov)) {
-      if (k === 'backend' || v === undefined) continue;
+      if (k === 'backend' || k === 'comfyLoras' || v === undefined) continue;
       if (k === 'refMode') out.refMode = v as ImggenConfig['refMode'];
       else if (k === 'requestStyle') out.requestStyle = v as ImggenConfig['requestStyle'];
       else (out as unknown as Record<string, unknown>)[k] = v;
@@ -289,7 +306,7 @@ export class ImggenWorld implements World {
     else if (pref.backend === 'cloud' && c.requestStyle === 'comfyui') out.requestStyle = 'auto';
     if (pref.comfyLora !== undefined) out.comfyLora = pref.comfyLora;
     if (pref.comfyWorkflow !== undefined) out.comfyWorkflow = pref.comfyWorkflow;
-    if (pref.comfyArch === 'krea2' || pref.comfyArch === 'anima') out.comfyArch = pref.comfyArch;
+    if (pref.comfyArch === 'krea2' || pref.comfyArch === 'anima' || pref.comfyArch === 'moss') out.comfyArch = pref.comfyArch;
 
     // 档案自己的 key 优先（存在 imggen-secret.json 的 profiles 里）
     if (pref.activeProfile) {
@@ -309,22 +326,42 @@ export class ImggenWorld implements World {
   }
 
   /**
-   * 按「角色名 + 当前架构」挑人物 LoRA。
-   * 表来自配置里的 characterLoras；挑不到返回空串（那就用档案默认）。
+   * 按「角色列表 + 当前架构」收集全部匹配的人物 LoRA（先查人设卡 entry.loras，再兜底 config.characterLoras）。
    */
-  private loraForCharacters(c: ImggenConfig, names: ReadonlyArray<string>): { lora: string; why: string } {
-    const want = names.map((n) => String(n ?? '').trim()).filter(Boolean);
-    if (!want.length) return { lora: '', why: '' };
-    const arch = String(c.comfyArch ?? 'krea2').toLowerCase() === 'anima' ? 'anima' : 'krea2';
+  private lorasForCharacters(
+    c: ImggenConfig,
+    names: ReadonlyArray<string>,
+    charEntries: ReadonlyArray<Entry>,
+  ): { loras: Array<{ file: string; strength: number; trigger?: string; name: string }>; why: string[] } {
+    const arch = resolveComfyArch(c);
+    const defStr = Number(c.comfyLoraStrength ?? 0.9);
+    const out: Array<{ file: string; strength: number; trigger?: string; name: string }> = [];
+    const why: string[] = [];
+    const seen = new Set<string>();
     const table = Array.isArray(c.characterLoras) ? c.characterLoras : [];
-    for (const row of table) {
-      const hit = want.find((n) => row.names.some((alias) => n === alias || n.includes(alias) || alias.includes(n)));
-      if (!hit) continue;
-      const file = arch === 'anima' ? row.anima : row.krea2;
-      if (!file) continue;
-      return { lora: file, why: '按「' + hit + '」自动配了 ' + arch + ' 人物 LoRA' };
+
+    for (const raw of names) {
+      const q = String(raw ?? '').trim();
+      if (!q) continue;
+      // 1) 优先从参考库人设卡读取绑定
+      const entry = charEntries.find((e) => e.name === q || e.id === q || e.aliases.includes(q));
+      const bound = entry?.loras?.[arch];
+      if (bound?.file && !seen.has(bound.file)) {
+        seen.add(bound.file);
+        out.push({ file: bound.file, strength: bound.strength ?? defStr, trigger: bound.trigger, name: entry?.name || q });
+        why.push(`按人设「${entry?.name || q}」自动配了 ${arch} LoRA`);
+        continue;
+      }
+      // 2) 兜底 config.characterLoras
+      const row = table.find((r) => r.names.some((alias) => q === alias || q.includes(alias) || alias.includes(q)));
+      const file = row ? (arch === 'anima' ? row.anima : arch === 'moss' ? row.moss : row.krea2) : undefined;
+      if (file && !seen.has(file)) {
+        seen.add(file);
+        out.push({ file, strength: row?.strength ?? defStr, name: q });
+        why.push(`按「${q}」自动配了 ${arch} 人物 LoRA`);
+      }
     }
-    return { lora: '', why: '' };
+    return { loras: out, why };
   }
 
   /**
@@ -625,11 +662,16 @@ export class ImggenWorld implements World {
    * 出图主流程：解析条目 → 组合提示词 → 调接口 → 存盘。
    * 聊天工具和工作室网页共用这一段，保证两边行为一致。
    */
-  /** 开一个后台出图任务：立刻返回，画完自己发。 */
+  private enqueueLocal<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.drawQueue.then(fn, fn);
+    this.drawQueue = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  /** 开一个后台出图任务：立刻返回，画完自己发（本地 ComfyUI 自动 FIFO 串行排队）。 */
   private startDrawJob(opts: DrawOptions, sendArgs: Record<string, unknown>): DrawJob {
     const id = 'draw-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
     const job: DrawJob = { id, startedAt: Date.now(), status: 'running', paths: [], note: '' };
-    // 只留最近 20 条，别无限长。
     if (this.jobs.size >= 20) {
       const oldest = [...this.jobs.values()].sort((a, b) => a.startedAt - b.startedAt)[0];
       if (oldest) this.jobs.delete(oldest.id);
@@ -637,8 +679,8 @@ export class ImggenWorld implements World {
     this.jobs.set(id, job);
 
     const ac = new AbortController();
-    this.jobAbort = ac;
-    void (async () => {
+    this.jobAborts.set(id, ac);
+    void this.enqueueLocal(async () => {
       try {
         const r = await this.draw({ ...opts, signal: ac.signal });
         if (!r.ok) {
@@ -658,9 +700,9 @@ export class ImggenWorld implements World {
         job.note = String((e as Error)?.message ?? e);
         await this.notifyJobDone(job, '');
       } finally {
-        if (this.jobAbort === ac) this.jobAbort = null;
+        this.jobAborts.delete(id);
       }
-    })();
+    });
 
     return job;
   }
@@ -725,33 +767,6 @@ export class ImggenWorld implements World {
       };
     }
 
-    // 点名的 LoRA 优先；没点名就按「角色 → LoRA」表自动配（省得桌宠从上百合里猜）
-    const autoLora = String(opts.lora ?? '').trim()
-      ? { lora: '', why: '' }
-      : this.loraForCharacters(this.effectiveCfg(), (opts.characters ?? []).map(String));
-    const loraWanted = String(opts.lora ?? '').trim() || autoLora.lora;
-    if (autoLora.why) pushGenNote(autoLora.why);
-
-    // 模板里写死的 LoRA（比如眯眯眼那 8 个）：把它们的触发词也补上
-    {
-      const tt = this.templateTriggers(this.effectiveCfg(), prompt);
-      const miss = tt.triggers.filter((x) => !prompt.toLowerCase().includes(x.toLowerCase())).slice(0, 6);
-      if (miss.length) {
-        prompt = miss.join(', ') + ', ' + prompt;
-        pushGenNote('模板自带 LoRA 的触发词：' + miss.join('、'));
-      }
-    }
-
-    // 画师 LoRA 靠「@画师名」触发：选了 LoRA 但提示词里没写，就自动补上
-    if (loraWanted) {
-      const info = findLora(this.effectiveCfg().comfyModelsDir, loraWanted);
-      const trig = String(info?.mainTrigger ?? '').trim();
-      if (trig && !prompt.toLowerCase().includes(trig.toLowerCase())) {
-        prompt = trig + ', ' + prompt;
-        pushGenNote('已自动补触发词「' + trig + '」（' + loraWanted + '）');
-      }
-    }
-
     const lib = scanLibrary(this.libraryRoot());
     const { presets } = loadPresets(this.presetsFile());
     const chars = findEntries(lib, opts.characters ?? [], 'characters');
@@ -759,33 +774,70 @@ export class ImggenWorld implements World {
     const scenes = findEntries(lib, opts.scene ? [opts.scene] : [], 'scenes');
     const props = findEntries(lib, opts.props ?? [], 'props');
 
-    // 本地纯提示词模式：直接把 prompt 原样交给 ComfyUI，不套中文分节、不拼参考图说明。
+    const efBase = this.effectiveCfgWith({ lora: opts.lora, workflow: opts.workflow, arch: opts.arch });
+    const prefNow = readPref(this.backendFile());
+    const explicitLoras: Array<{ file: string; strength?: number }> = [];
+    if (opts.loras?.length) {
+      for (const x of opts.loras) {
+        if (typeof x === 'string' && x.trim()) explicitLoras.push({ file: x.trim() });
+        else if (x && typeof x === 'object' && x.file) explicitLoras.push({ file: String(x.file).trim(), strength: x.strength });
+      }
+    } else if (String(opts.lora ?? '').trim()) {
+      explicitLoras.push({ file: String(opts.lora).trim(), strength: efBase.comfyLoraStrength });
+    }
+
+    const autoChar = explicitLoras.length
+      ? { loras: [] as Array<{ file: string; strength: number; trigger?: string; name: string }>, why: [] as string[] }
+      : this.lorasForCharacters(efBase, (opts.characters ?? []).map(String), chars.found);
+
+    const activeLoras: Array<{ file: string; strength: number; trigger?: string; name?: string }> = explicitLoras.length
+      ? explicitLoras.map((x) => ({ file: x.file, strength: x.strength ?? efBase.comfyLoraStrength }))
+      : autoChar.loras.length
+        ? autoChar.loras
+        : (prefNow?.comfyLoras?.length
+            ? prefNow.comfyLoras.map((x) => ({ file: x.file, strength: x.strength ?? efBase.comfyLoraStrength }))
+            : (efBase.comfyLora ? [{ file: efBase.comfyLora, strength: efBase.comfyLoraStrength }] : []));
+
+    const drawNotes: string[] = [...autoChar.why];
+
+    // 模板里写死的 LoRA：把它们的触发词补上
+    {
+      const tt = this.templateTriggers(efBase, prompt);
+      const miss = tt.triggers.filter((x) => !prompt.toLowerCase().includes(x.toLowerCase())).slice(0, 6);
+      if (miss.length) {
+        prompt = miss.join(', ') + ', ' + prompt;
+        drawNotes.push('模板自带 LoRA 的触发词：' + miss.join('、'));
+      }
+    }
+
+    // 所有已挂角色/画师 LoRA 的触发词全部检查并补全
+    for (const item of activeLoras) {
+      const info = findLora(efBase.comfyModelsDir, item.file);
+      const trig = String(item.trigger || info?.mainTrigger || '').trim();
+      if (trig && !prompt.toLowerCase().includes(trig.toLowerCase())) {
+        prompt = trig + ', ' + prompt;
+        drawNotes.push('已自动补触发词「' + trig + '」（' + item.file + '）');
+      }
+    }
+
+    // 本地纯提示词模式
     const localPlain = this.backend() === 'local' && this.cfg().comfyPlainPrompt !== false;
     if (localPlain) {
-      const ignored: string[] = [];
-      if ((opts.characters ?? []).length) ignored.push('人物');
-      if ((opts.outfits ?? []).length) ignored.push('服饰');
-      if (opts.scene) ignored.push('场景');
-      if ((opts.props ?? []).length) ignored.push('道具');
-      const size = String(opts.size ?? '').trim() || c.size;
+      const size = String(opts.size ?? '').trim() || efBase.size;
       const count = Math.min(4, Math.max(1, Math.round(Number(opts.count ?? 1)) || 1));
       const startedLocal = Date.now();
-      let localImages: Array<{ bytes: Buffer; ext: string }>;
-      let fallbackNote = '';
-      const ef = this.effectiveCfgWith(loraWanted);
-      const archNow = ef.comfyArch === 'anima' ? 'anima' : 'krea2';
+      let localImages: Array<{ bytes: Buffer; ext: string; note?: string }>;
+      const archNow = resolveComfyArch(efBase);
       let switchNote = '';
       this.lastSwitchNote = '';
 
-      // 换架构：12GB 卡上 Krea2(6.97)+编码器(4.88) 贴着上限，直接切会掉进 lowvram（每步 50 秒）。
-      // 先问 ComfyUI 现在驻留的是哪个模型，不一致就重启一次（约 25 秒），比忍着 300 秒划算。
-      const resident = await detectResidentArch(ef.comfyUrl);
-      if (ef.comfyRestartOnArchSwitch !== false && resident && resident !== archNow) {
+      const resident = await detectResidentArch(efBase.comfyUrl);
+      if (efBase.comfyRestartOnArchSwitch !== false && resident && resident !== archNow) {
         const wr = await restartComfy({
-          comfyUrl: ef.comfyUrl,
-          launchCommand: String(ef.comfyLaunchCommand ?? ''),
+          comfyUrl: efBase.comfyUrl,
+          launchCommand: String(efBase.comfyLaunchCommand ?? ''),
           logFile: 'H:\\AI\\ComfyUI\\run-log.txt',
-          timeoutMs: Number(ef.comfyRestartTimeoutMs ?? 90_000),
+          timeoutMs: Number(efBase.comfyRestartTimeoutMs ?? 90_000),
         });
         if (!wr.ok) {
           this.lastError = wr.detail;
@@ -800,41 +852,78 @@ export class ImggenWorld implements World {
         }
         switchNote = '\n⏳ 刚把本地模型从 ' + resident + ' 换成 ' + archNow + '，ComfyUI 重启了（'
           + Math.round(wr.ms / 1000) + ' 秒）。**第一张还要 20~40 秒装载模型，这是正常的，别重画、也别当成失败**。';
-        pushGenNote('已从 ' + resident + ' 切到 ' + archNow + '（重启 ComfyUI ' + Math.round(wr.ms / 1000) + ' 秒）');
+        drawNotes.push('已从 ' + resident + ' 切到 ' + archNow + '（重启 ComfyUI ' + Math.round(wr.ms / 1000) + ' 秒）');
         this.lastSwitchNote = switchNote;
       } else {
-        // 架构没变：只把残留内存清一下，不重启
-        const freed = await freeComfyMemory(ef);
+        const freed = await freeComfyMemory(efBase);
         if (!freed) this.log?.warn?.('清显存失败（不影响出图）', { arch: archNow });
       }
       this.lastArch = archNow;
-      if (loraWanted) {
-        const list = listComfyLoras(ef.comfyModelsDir);
-        if (list.length && !list.includes(loraWanted)) {
-          const near = list.filter((n) => n.toLowerCase().includes(loraWanted.toLowerCase().slice(0, 4))).slice(0, 5);
-          return {
-            ok: false,
-            message: '没有这个 LoRA：' + loraWanted + (near.length ? '。差不多的有：' + near.join('、') : '（imggen_comfy list 可以查全部）'),
-            paths: [],
-            images: [],
-            composed: null as never,
-          };
+
+      if (activeLoras.length) {
+        const list = listComfyLoras(efBase.comfyModelsDir);
+        if (list.length) {
+          for (const item of activeLoras) {
+            if (!list.includes(item.file)) {
+              const near = list.filter((n) => n.toLowerCase().includes(item.file.toLowerCase().slice(0, 4))).slice(0, 5);
+              return {
+                ok: false,
+                message: '没有这个 LoRA：' + item.file + (near.length ? '。差不多的有：' + near.join('、') : '（imggen_comfy list 可以查全部）'),
+                paths: [],
+                images: [],
+                composed: null as never,
+              };
+            }
+          }
         }
       }
+
+      let directorNote = '';
+      let finalLocalPrompt = prompt;
+      let finalNeg = opts.negative;
+      if ((archNow === 'krea2' || archNow === 'moss') && efBase.comfyPromptDirector !== 'off') {
+        const dirKey = String(efBase.directorApiKey || '').trim()
+          || (efBase.directorApiKeySecret ? String(process.env[efBase.directorApiKeySecret] ?? '').trim() : '');
+        const dirRes = await enhancePrompt({
+          prompt,
+          arch: archNow,
+          mode: efBase.comfyPromptDirector,
+          baseUrl: efBase.directorBaseUrl,
+          model: efBase.directorModel,
+          apiKey: dirKey,
+          characters: opts.characters,
+          characterDetails: chars.found.map((e) => ({
+            name: e.name,
+            desc: e.desc,
+            trigger: e.loras?.[archNow]?.trigger || findLora(efBase.comfyModelsDir, e.loras?.[archNow]?.file ?? '')?.mainTrigger,
+          })),
+          situation: opts.situation,
+        });
+        finalLocalPrompt = dirRes.prompt;
+        if (!finalNeg && dirRes.negative) finalNeg = dirRes.negative;
+        directorNote = dirRes.note;
+      }
+
       try {
         localImages = await generateImages({
-          cfg: ef,
+          cfg: efBase,
           key: '',
-          prompt,
+          prompt: finalLocalPrompt,
           size,
           count,
+          loras: activeLoras.map((l) => ({ file: l.file, strength: l.strength })),
+          negative: finalNeg,
+          steps: opts.steps,
+          cfgScale: opts.cfgScale,
+          sampler: opts.sampler,
+          scheduler: opts.scheduler,
+          seed: opts.seed,
           refs: [],
           signal: opts.signal,
         });
       } catch (e) {
         const msg = e instanceof GenError ? e.message : String((e as Error)?.message ?? e);
         this.lastError = msg;
-        // 只报本地失败，不再偷偷切云端——那样桌宠会把云端的图当成本地模型画的
         return { ok: false, message: '生成失败：' + msg, paths: [], images: [], composed: null as never };
       }
       this.lastError = '';
@@ -846,13 +935,13 @@ export class ImggenWorld implements World {
       const head = '画好了 ' + localImages.length + ' 张'
         + (dims.length ? '（' + dims.join(' / ') + '）' : '')
         + '，共 ' + kb(totalLocal) + '，用时 ' + secs.toFixed(1) + ' 秒。';
-      const noteLine = localImages.map((img) => img.note).filter((n): n is string => !!n)[0];
-      const plainNote = '\n本地纯提示词模式：提示词原样提交（未套中文分节、未用参考图）'
-        + (ignored.length ? '；忽略了你填的' + ignored.join('/') : '')
+      const noteLine = [...drawNotes, ...localImages.map((img) => img.note).filter((n): n is string => !!n)].filter(Boolean).join('；');
+      const plainNote = '\n本地模式（' + archLabel(archNow) + '，LoRA ' + activeLoras.length + ' 个）'
+        + (directorNote ? '；' + directorNote : '')
         + (noteLine ? '；' + noteLine : '');
       return {
         ok: true,
-        message: head + switchNote + fallbackNote + plainNote
+        message: head + switchNote + plainNote
           + (qqMarks.length ? '\n发 QQ 可以直接贴：' + qqMarks.join(' ') : '')
           + '\n存到：\n' + paths.join('\n'),
         paths,
@@ -882,7 +971,7 @@ export class ImggenWorld implements World {
     let images: Array<{ bytes: Buffer; ext: string }>;
     try {
       images = await generateImages({
-        cfg: this.effectiveCfgWith(loraWanted),
+        cfg: efBase,
         key,
         prompt: composed.prompt,
         size,
@@ -1110,7 +1199,10 @@ export class ImggenWorld implements World {
           shot: args.shot ? String(args.shot) : undefined,
           light: args.light ? String(args.light) : undefined,
           characters: Array.isArray(args.characters) ? args.characters.map(String) : [],
-        lora: typeof args.lora === 'string' ? args.lora : undefined,
+          lora: typeof args.lora === 'string' ? args.lora : undefined,
+          loras: Array.isArray(args.loras) ? args.loras.map(String) : undefined,
+          workflow: typeof args.workflow === 'string' ? args.workflow : undefined,
+          arch: (args.arch === 'krea2' || args.arch === 'anima' || args.arch === 'moss') ? args.arch : undefined,
           outfits: Array.isArray(args.outfits) ? args.outfits.map(String) : [],
           scene: args.scene ? String(args.scene) : undefined,
           props: Array.isArray(args.props) ? args.props.map(String) : [],
@@ -1150,6 +1242,17 @@ export class ImggenWorld implements World {
           return { text: this.workflowDetail(ef) } as ToolOutcome;
         }
 
+        if (action === 'freeMemory') {
+          const ok = await freeComfyMemory(ef);
+          return { text: ok ? '已向 ComfyUI 发送释放显存指令。' : '释放显存失败（ComfyUI 可能未启动）。', failed: !ok } as ToolOutcome;
+        }
+
+        if (action === 'interrupt') {
+          for (const ac of this.jobAborts.values()) ac.abort();
+          const ok = await interruptComfy(ef.comfyUrl);
+          return { text: ok ? '已中断 ComfyUI 当前生成任务。' : '中断失败（ComfyUI 可能未启动）。', failed: !ok } as ToolOutcome;
+        }
+
         if (action === 'restart') {
           const wr = await restartComfy({
             comfyUrl: ef.comfyUrl,
@@ -1169,11 +1272,11 @@ export class ImggenWorld implements World {
           const allLoras = listComfyLoras(c.comfyModelsDir);
           const wfs = listComfyWorkflowsDetailed(c.comfyWorkflowDir);
           const parts: string[] = [];
-          const archNow0 = ef.comfyArch === 'anima' ? 'anima' : 'krea2';
-          // 角色 LoRA 单独列在最前面——上百个文件里，桌宠只需要认这几个
+          const archNow0 = resolveComfyArch(ef);
+          // 角色 LoRA 单独列在最前面
           const roleRows: string[] = [];
           for (const row of (Array.isArray(c.characterLoras) ? c.characterLoras : [])) {
-            const file = archNow0 === 'anima' ? row.anima : row.krea2;
+            const file = archNow0 === 'anima' ? row.anima : archNow0 === 'moss' ? row.moss : row.krea2;
             if (!file || !allLoras.includes(file)) continue;
             roleRows.push('  ' + row.names.slice(0, 3).join(' / ') + ' → ' + file);
           }
@@ -1203,13 +1306,13 @@ export class ImggenWorld implements World {
               : '全部 LoRA（' + allLoras.length + ' 个，当前挂：' + (ef.comfyLora || '（不挂）') + '）：\n' + shown.join('\n')
                 + (allLoras.length > cap ? '\n…只列前 ' + cap + ' 个；其它用 q=关键词 过滤（比如 q=anima、q=style）' : '')));
           if (wfs.length) {
-            const archNow = ef.comfyArch === 'anima' ? 'anima' : 'krea2';
+            const archNow = resolveComfyArch(ef);
             const mine = wfs.filter((w) => w.arch === archNow || w.arch === 'unknown');
             const other = wfs.filter((w) => w.arch !== archNow && w.arch !== 'unknown');
             const fmt = (list: typeof wfs) => list.map((w) => '  ' + w.name + '（' + archLabel(w.arch) + '）').join('\n');
             const lines = [
-              '可用工作流（' + wfs.length + ' 个，当前模型 ' + (archNow === 'anima' ? 'Anima' : 'Krea2')
-                + '，正在用：' + (ef.comfyWorkflow ? basename(ef.comfyWorkflow) : '内置' + (archNow === 'anima' ? ' Anima' : ' Krea2') + '图') + '）',
+              '可用工作流（' + wfs.length + ' 个，当前模型 ' + archLabel(archNow)
+                + '，正在用：' + (ef.comfyWorkflow ? basename(ef.comfyWorkflow) : '内置' + archLabel(archNow) + '图') + '）',
             ];
             if (mine.length) lines.push('能用（' + mine.length + '）：\n' + fmt(mine));
             if (other.length) lines.push('当前架构不能用（' + other.length + '，切模型才能用）：\n' + fmt(other));
@@ -1281,20 +1384,22 @@ export class ImggenWorld implements World {
         }
 
         if (action === 'set') {
-          // 切架构（krea2 ↔ anima）前先把旧模型卸掉：12GB 装不下两个
-          const archNow = this.effectiveCfg().comfyArch === 'anima' ? 'anima' : 'krea2';
-          const archNext = args.model === 'anima' ? 'anima' : args.model === 'krea2' ? 'krea2' : archNow;
+          const archNow = resolveComfyArch(this.effectiveCfg());
+          const archNext = (args.model === 'anima' || args.model === 'krea2' || args.model === 'moss') ? args.model : archNow;
           if (args.model && archNext !== archNow) {
             const freed = await freeComfyMemory(this.effectiveCfg());
             this.log?.info?.('切换架构，先卸载旧模型', { from: archNow, to: archNext, freed });
           }
-          const patch: { comfyLora?: string; comfyWorkflow?: string; comfyArch?: string } = {};
+          const patch: BackendPref = {};
           if (args.lora !== undefined) patch.comfyLora = String(args.lora).trim();
+          if (Array.isArray(args.loras)) {
+            patch.comfyLoras = args.loras.map((x) => ({ file: String(x).trim() })).filter((x) => !!x.file);
+          }
           if (args.workflow !== undefined) patch.comfyWorkflow = String(args.workflow).trim();
           if (args.model !== undefined) {
             const a = String(args.model).trim().toLowerCase();
-            if (a !== 'krea2' && a !== 'anima') {
-              return { text: 'model 只能是 krea2 或 anima。', failed: true } as ToolOutcome;
+            if (a !== 'krea2' && a !== 'anima' && a !== 'moss') {
+              return { text: 'model 只能是 krea2、anima 或 moss。', failed: true } as ToolOutcome;
             }
             patch.comfyArch = a;
           }
@@ -1332,13 +1437,13 @@ export class ImggenWorld implements World {
               patch.comfyWorkflow = String(patch.comfyWorkflow).replace(/\\/g, '/');
             }
             // 架构对不上就别让人白等一分钟
-            const archNow = (patch.comfyArch ?? (this.effectiveCfg().comfyArch === 'anima' ? 'anima' : 'krea2'));
+            const archNow = (patch.comfyArch ?? resolveComfyArch(this.effectiveCfg()));
             const archOfFile = workflowArchOfFile(patch.comfyWorkflow);
             if (archOfFile !== 'unknown' && archOfFile !== archNow) {
               return {
                 text: '这个工作流是给 ' + archLabel(archOfFile) + ' 用的，当前本地模型是 '
-                  + (archNow === 'anima' ? 'Anima' : 'Krea2') + '。'
-                  + '要么换一个 ' + (archNow === 'anima' ? 'Anima' : 'Krea2') + ' 的工作流，要么先 set model=' + archOfFile + '。',
+                  + archLabel(archNow as WorkflowArch) + '。'
+                  + '要么换一个 ' + archLabel(archNow as WorkflowArch) + ' 的工作流，要么先 set model=' + archOfFile + '。',
                 failed: true,
               } as ToolOutcome;
             }
@@ -1346,20 +1451,20 @@ export class ImggenWorld implements World {
           this.setComfyPref(patch);
           const now = this.effectiveCfg();
           const bits: string[] = [];
-          if (patch.comfyArch !== undefined) bits.push('本地模型 = ' + (patch.comfyArch === 'anima' ? 'Anima（几秒一张，不带角色 LoRA）' : 'Krea2（成品，带 LoRA/工作流）'));
+          if (patch.comfyArch !== undefined) bits.push('本地模型 = ' + archLabel(patch.comfyArch as WorkflowArch));
           if (patch.comfyLora !== undefined) bits.push('LoRA = ' + (patch.comfyLora || '（不挂）'));
+          if (patch.comfyLoras !== undefined) bits.push('多 LoRA = ' + (patch.comfyLoras.map((x) => x.file).join(' + ') || '（清空）'));
           if (patch.comfyWorkflow !== undefined) bits.push('工作流 = ' + (patch.comfyWorkflow || '内置'));
-          return { text: '改好了：' + bits.join('，') + '。当前后端：' + (this.backend() === 'local' ? '本地 ComfyUI' : '云端接口') + '（本地模型 ' + (now.comfyArch === 'anima' ? 'Anima' : 'Krea2') + '，LoRA ' + (now.comfyLora || '无') + '）' } as ToolOutcome;
+          return { text: '改好了：' + bits.join('，') + '。当前后端：' + (this.backend() === 'local' ? '本地 ComfyUI' : '云端接口') + '（本地模型 ' + archLabel(resolveComfyArch(now)) + '，LoRA ' + (now.comfyLora || '无') + '）' } as ToolOutcome;
         }
 
         // status
+        const archStatus = resolveComfyArch(ef);
         const residentArch = this.backend() === 'local' ? ((await detectResidentArch(ef.comfyUrl)) || '没跑过') : '';
         const lines = [
           '后端：' + (this.backend() === 'local' ? '本地 ComfyUI' : '云端接口')
             + (residentArch ? '（ComfyUI 里驻留：' + residentArch + '）' : ''),
-          '本地模型：' + (ef.comfyArch === 'anima'
-            ? 'Anima（' + (ef.comfyAnimaUnet || 'anima-turbo-v1.1') + '，几秒一张，不挂角色 LoRA、不用工作流模板）'
-            : 'Krea2（支持角色 LoRA 与画风/姿势工作流）'),
+          '本地模型：' + archLabel(archStatus),
           'ComfyUI 地址：' + ef.comfyUrl,
           '主模型：' + ef.comfyUnet,
           'LoRA：' + (ef.comfyLora || '（不挂）') + (ef.comfyLora ? ' @ ' + ef.comfyLoraStrength : ''),
@@ -1554,11 +1659,19 @@ export class ImggenWorld implements World {
       size: req.size,
       count: req.count,
       lora: req.lora,
+      loras: req.loras,
+      workflow: req.workflow,
+      arch: req.arch,
+      negative: req.negative,
+      steps: req.steps,
+      cfgScale: req.cfgScale,
+      sampler: req.sampler,
+      scheduler: req.scheduler,
+      seed: req.seed,
     });
     if (!r.ok) return { ok: false, message: (this.lastSwitchNote ? this.lastSwitchNote.trim() + ' / ' : '') + r.message };
     return {
       ok: true,
-      // 工作室页面也带「刚换过模型」的提醒（原来只取第一行，把提示吞了）
       message: (this.lastSwitchNote ? this.lastSwitchNote.trim() + ' / ' : '') + (r.message.split('\n')[0] ?? 'ok'),
       prompt: r.composed?.prompt,
       keywords: r.composed?.usedKeywords,
@@ -1568,6 +1681,36 @@ export class ImggenWorld implements World {
         dataUrl: 'data:image/' + (img.ext === 'jpg' ? 'jpeg' : img.ext) + ';base64,' + img.bytes.toString('base64'),
       })),
     };
+  }
+
+  private async studioRedraw(req: { file: string; prompt: string; denoise?: number; lora?: string; loras?: Array<{ file: string; strength?: number }> }): Promise<StudioGenerateResult> {
+    const found = this.resolveStored(req.file);
+    if (!found) return { ok: false, message: '找不到底图：' + req.file };
+    const bytes = readFileSync(found.path);
+    const ef = this.effectiveCfg();
+    try {
+      const imgs = await generateImages({
+        cfg: ef,
+        key: '',
+        prompt: req.prompt,
+        size: ef.size,
+        count: 1,
+        loras: req.loras ?? (req.lora ? [{ file: req.lora, strength: ef.comfyLoraStrength }] : undefined),
+        initImage: { bytes, filename: found.name },
+        denoise: req.denoise ?? REDRAW_DENOISE_DEFAULT,
+      });
+      const paths = imgs.map((img) => this.save(img.bytes, img.ext));
+      return {
+        ok: true,
+        message: '重绘完成（' + imgs.length + ' 张）',
+        images: imgs.map((img, i) => ({
+          name: basename(paths[i] ?? 'redraw'),
+          dataUrl: 'data:image/' + (img.ext === 'jpg' ? 'jpeg' : img.ext) + ';base64,' + img.bytes.toString('base64'),
+        })),
+      };
+    } catch (e) {
+      return { ok: false, message: String((e as Error)?.message ?? e) };
+    }
   }
 
   webUi(language: Language = 'zh'): WorldWebUiDecl {
@@ -1602,14 +1745,16 @@ export class ImggenWorld implements World {
       ],
       // 只在工作室真的起来后给链接：端口号会变，停下之后留一个打不开的链接更糟。
       // 需要「随时能点开」的入口时，用数据目录里的「打开生图工作室.url」快捷方式。
-      links: this.studioUrl ? [{ label: en ? 'Open studio page' : '打开工作室页面', href: this.studioUrl }] : [],
+      links: this.studioUrl ? [{ label: en ? 'Open Image Studio' : '打开生图工作室', href: this.studioUrl }] : [],
       config: [
         configGroupFor(
           'imggen',
           label,
           DEFAULTS as unknown as Record<string, unknown>,
           FIELD_META,
-          '改完保存立即生效，不用重挂扩展。API Key 和协议端 Token 建议留空，改用变量名放进部署 .env。',
+          en
+            ? 'Click "Open Image Studio" above (or "打开生图工作室.url" in your data folder) for the visual setup & character card UI. Not sure how to configure? Just send your API URL, key, or character images to your companion (DSH) and let her set it up for you! Changes apply immediately on save.'
+            : '🎨 新手指引：点上方「打开生图工作室」按钮（或双击数据目录里的「打开生图工作室.url」）即可进入可视化网页配置 API、上传人设卡和试画。觉得配置麻烦？直接把接口地址、API Key 或人设图发给桌宠（DSH），让她帮你配好就行！改完保存立即生效，不用重挂扩展。',
         ),
       ],
       promptDocs: [{
@@ -1656,10 +1801,64 @@ export class ImggenWorld implements World {
           setBackend: (b) => this.setBackend(b),
           getComfyPref: () => this.comfyPref(),
           setComfyPref: (patch) => this.setComfyPref(patch),
+          getProfiles: () => this.listProfiles(),
+          useProfile: (name) => this.switchProfile(name),
+          saveProfile: (name, patch, key) => this.saveProfile(name, patch, key),
+          removeProfile: (name) => this.removeProfile(name),
+          loraCatalog: () => scanLoraCatalog(this.effectiveCfg().comfyModelsDir),
+          workflowDetail: (name) => {
+            const ef = this.effectiveCfg();
+            const wf = name ? join(ef.comfyWorkflowDir, name) : ef.comfyWorkflow;
+            return this.workflowDetail({ ...ef, comfyWorkflow: wf });
+          },
+          importWorkflow: (filename, jsonText) => {
+            const dir = this.effectiveCfg().comfyWorkflowDir;
+            if (!dir) throw new Error('未配置工作流目录 comfyWorkflowDir');
+            mkdirSync(dir, { recursive: true });
+            const parsed = JSON.parse(jsonText) as unknown;
+            const ui = isUiWorkflow(parsed);
+            const conv = ui ? convertUiWorkflowToApi(parsed) : null;
+            const outGraph = conv ? conv.apiGraph : parsed;
+            const arch = conv ? conv.arch : templateArch(filename, parsed);
+            const cleanBase = basename(filename).replace(/\.json$/i, '').replace(/-API$/i, '');
+            const savedName = `${cleanBase}-API.json`;
+            writeFileSync(join(dir, savedName), JSON.stringify(outGraph, null, 2), 'utf8');
+            return {
+              savedName,
+              arch,
+              convertedFromUi: ui,
+              summary: conv?.summary ?? { nodeCount: Object.keys((outGraph as object) ?? {}).length, loras: [], hasPositive: false, hasNegative: false },
+            };
+          },
+          comfyLive: async () => {
+            const ef = this.effectiveCfg();
+            const [stats, queue, residentArch] = await Promise.all([
+              getComfySystemStats(ef.comfyUrl),
+              getComfyQueue(ef.comfyUrl),
+              detectResidentArch(ef.comfyUrl),
+            ]);
+            return { ...stats, ...queue, residentArch };
+          },
+          comfyFree: () => freeComfyMemory(this.effectiveCfg()),
+          comfyInterrupt: async () => {
+            for (const ac of this.jobAborts.values()) ac.abort();
+            return interruptComfy(this.effectiveCfg().comfyUrl);
+          },
+          comfyRestart: () => {
+            const ef = this.effectiveCfg();
+            return restartComfy({ comfyUrl: ef.comfyUrl, launchCommand: ef.comfyLaunchCommand, timeoutMs: ef.comfyRestartTimeoutMs });
+          },
+          testCloud: (patch, key) => {
+            const ef = this.effectiveCfg();
+            const testCfg: ImggenConfig = { ...ef, ...patch };
+            const useKey = (typeof key === 'string' && key.trim()) ? key.trim() : this.apiKey(testCfg);
+            return testCloudConnection(testCfg, useKey);
+          },
           libraryRoot: () => this.libraryRoot(),
           saveDir: () => this.dir(),
           presetsFile: () => this.presetsFile(),
           generate: (req) => this.studioGenerate(req),
+          redraw: (req) => this.studioRedraw(req),
           log: (msg, extra) => host.log.info(msg, extra as never),
         });
         const url = await studio.start(c.studioPort);
@@ -1686,8 +1885,8 @@ export class ImggenWorld implements World {
   }
 
   async stop(): Promise<void> {
-    this.jobAbort?.abort();
-    this.jobAbort = null;
+    for (const ac of this.jobAborts.values()) ac.abort();
+    this.jobAborts.clear();
     if (this.studio) {
       await this.studio.stop().catch(() => {});
       this.studio = null;

@@ -7,7 +7,7 @@
  *
  * 这里只做文件读写，不碰网络和 World，方便单独跑测试。
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 
 export const CATEGORIES = ['characters', 'outfits', 'scenes', 'props'] as const;
@@ -35,6 +35,14 @@ export const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i;
 const ENTRY_FILE = 'entry.json';
 const TRASH = '.trash';
 
+export interface LoraBinding {
+  file: string;
+  strength?: number;
+  trigger?: string;
+}
+
+export type ArchLoraMap = Partial<Record<'anima' | 'krea2' | 'moss', LoraBinding>>;
+
 export interface Entry {
   /** 目录名（散图条目是文件名去扩展名），在库内唯一。 */
   id: string;
@@ -52,6 +60,8 @@ export interface Entry {
   defaultOutfit: string;
   /** 情境 → 服饰名，例如 {"home":"居家针织服"}。 */
   outfitByContext: Record<string, string>;
+  /** 按本地架构绑定的角色 LoRA（anima / krea2 / moss）。 */
+  loras?: ArchLoraMap;
   /** 封面文件名；空则取第一张图。 */
   cover: string;
   /** 目录里的图片文件名，封面在前。 */
@@ -106,6 +116,23 @@ function imageFiles(dir: string): string[] {
       }
     })
     .sort((a, b) => a.localeCompare(b));
+}
+
+function parseLorasMap(raw: unknown): ArchLoraMap | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: ArchLoraMap = {};
+  for (const arch of ['anima', 'krea2', 'moss'] as const) {
+    const item = (raw as Record<string, unknown>)[arch];
+    if (!item || typeof item !== 'object') continue;
+    const o = item as Record<string, unknown>;
+    const file = str(o.file);
+    if (!file) continue;
+    const binding: LoraBinding = { file };
+    if (typeof o.strength === 'number' && Number.isFinite(o.strength)) binding.strength = o.strength;
+    if (typeof o.trigger === 'string' && o.trigger.trim()) binding.trigger = o.trigger.trim();
+    out[arch] = binding;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 function parseEntryFile(file: string, problems: string[]): Record<string, unknown> {
@@ -169,6 +196,7 @@ export function scanLibrary(root: string): Library {
           outfitByContext: (meta.outfitByContext && typeof meta.outfitByContext === 'object' && !Array.isArray(meta.outfitByContext)
             ? Object.fromEntries(Object.entries(meta.outfitByContext as Record<string, unknown>).map(([k, v]) => [k, str(v)]).filter(([, v]) => v))
             : {}) as Record<string, string>,
+          loras: parseLorasMap(meta.loras),
           cover: ordered[0] ?? '',
           images: ordered,
           dir: full,
@@ -273,6 +301,8 @@ export interface AddInput {
   defaultOutfit?: string;
   /** 情境 → 服饰名，例如 { 睡前: '睡衣' }。 */
   outfitByContext?: Record<string, string>;
+  /** 按架构绑定的 LoRA。 */
+  loras?: ArchLoraMap;
 }
 
 /** 新建条目：建目录、复制图片、写 entry.json。返回条目 id。 */
@@ -316,6 +346,7 @@ export function addEntry(root: string, input: AddInput, problems: string[] = [])
     expressions: input.expressions ?? '',
     defaultOutfit: input.defaultOutfit ?? '',
     outfitByContext: input.outfitByContext ?? {},
+    ...(parseLorasMap(input.loras) ? { loras: parseLorasMap(input.loras) } : {}),
     cover: images[0] ?? '',
   });
   return id;
@@ -381,6 +412,9 @@ export function updateEntry(root: string, id: string, category: Category, patch:
     outfitByContext: patch.outfitByContext !== undefined
       ? parseOutfitByContext(patch.outfitByContext)
       : parseOutfitByContext(meta.outfitByContext),
+    ...(patch.loras !== undefined
+      ? (parseLorasMap(patch.loras) ? { loras: parseLorasMap(patch.loras) } : {})
+      : (parseLorasMap(meta.loras) ? { loras: parseLorasMap(meta.loras) } : {})),
     cover: patch.cover ?? str(meta.cover) ?? '',
   };
   writeEntryFile(dir, next);
@@ -405,11 +439,15 @@ export function removeEntry(root: string, id: string, category: Category): strin
   return target;
 }
 
-/** 往已有条目里再加图片（工作室页面上传用）。返回文件名。 */
+/** 往已有条目里再加图片（工作室页面上传用）。散图条目自动升级成文件夹。返回文件名。 */
 export function addImageToEntry(root: string, category: Category, id: string, src: string): string | null {
   const lib = scanLibrary(root);
-  const entry = lib.byCategory[category].find((e) => e.id === id);
-  if (!entry || entry.loose) return null;
+  let entry = lib.byCategory[category].find((e) => e.id === id);
+  if (!entry) return null;
+  if (entry.loose) {
+    entry = updateEntry(root, id, category, {}) ?? undefined;
+    if (!entry || entry.loose) return null;
+  }
   if (!existsSync(src) || !IMAGE_EXT.test(src)) return null;
   const file = basename(src);
   const target = join(entry.dir, file);
@@ -420,6 +458,24 @@ export function addImageToEntry(root: string, category: Category, id: string, sr
     writeEntryFile(entry.dir, { ...meta, cover: file });
   }
   return file;
+}
+
+/** 从条目里移除单张图片（如删除的是封面，自动把剩余第一张设为封面）。 */
+export function removeImageFromEntry(root: string, category: Category, id: string, filename: string): boolean {
+  const lib = scanLibrary(root);
+  const entry = lib.byCategory[category].find((e) => e.id === id);
+  if (!entry || entry.loose) return false;
+  const safeFile = basename(String(filename ?? '').trim());
+  if (!safeFile || !entry.images.includes(safeFile)) return false;
+  const target = join(entry.dir, safeFile);
+  if (!existsSync(target)) return false;
+  unlinkSync(target);
+  if (entry.cover === safeFile) {
+    const remaining = imageFiles(entry.dir);
+    const meta = parseEntryFile(join(entry.dir, ENTRY_FILE), []);
+    writeEntryFile(entry.dir, { ...meta, cover: remaining[0] ?? '' });
+  }
+  return true;
 }
 
 /** 库目录文本，进系统提示：让模型知道库里有什么，别去猜名字。 */

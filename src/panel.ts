@@ -15,6 +15,16 @@ function propertyFor(value: unknown): ConfigProperty | undefined {
   return undefined;
 }
 
+const SECONDARY_KEYS = new Set([
+  'comfyAnimaUnet', 'comfyAnimaClip', 'comfyMossUnet', 'comfyMossClip', 'comfyMossVae',
+  'comfyUnet', 'comfyClip', 'comfyClipGguf', 'comfyVae',
+  'comfyTemplateTriggerMode', 'comfyTemplateFilterWords', 'comfyTriggerBlocklist',
+  'comfyRestartOnArchSwitch', 'comfyRestartTimeoutMs', 'comfyStallMs', 'comfyStallMsKrea2',
+  'comfyAutoRetry', 'comfyDownscaleOnStall', 'comfyPlainPrompt',
+  'directorBaseUrl', 'directorModel', 'directorApiKey', 'directorApiKeySecret',
+  'extraBody', 'timeoutMs', 'maxBytes', 'snowlumaConfigDir', 'onebotTokenSecret', 'apiKeySecret',
+]);
+
 export function configGroupFor(
   worldId: string,
   title: string,
@@ -27,7 +37,13 @@ export function configGroupFor(
     if (key === 'enabled') continue; // 启停由宿主 World 页管，不在配置表单里重复
     const prop = propertyFor(value);
     if (!prop) continue;
-    properties['worlds.' + worldId + '.' + key] = { ...prop, ...(fields[key] ?? {}), title: fields[key]?.title ?? key } as ConfigProperty;
+    const isSecondary = SECONDARY_KEYS.has(key);
+    properties['worlds.' + worldId + '.' + key] = {
+      ...prop,
+      ...(fields[key] ?? {}),
+      title: fields[key]?.title ?? key,
+      ...(isSecondary ? { 'x-hot': false } : {}),
+    } as ConfigProperty;
   }
   return {
     id: 'world:' + worldId,

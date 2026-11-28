@@ -7,13 +7,13 @@
  *   3. 无
  */
 import { openSync, readSync, closeSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 export interface LoraInfo {
-  /** 文件名（ComfyUI 下拉里用的那个）。 */
+  /** 文件名（ComfyUI 下拉里用的相对路径，含子目录如 MOSS\xxx.safetensors）。 */
   name: string;
-  /** anima / krea2 / ''（读不出来）。 */
-  arch: string;
+  /** anima / krea2 / moss / ''（读不出来）。 */
+  arch: 'anima' | 'krea2' | 'moss' | '';
   /** 触发词，多个用逗号分隔；没有就空串。 */
   trigger: string;
   /** 主触发词（自动注入用）。 */
@@ -27,6 +27,8 @@ export interface LoraInfo {
   /** 文件大小（字节）。 */
   size: number;
   mtimeMs: number;
+  /** 同级预览图绝对路径（.preview.png/.png/.webp/.jpg），没有则空串。 */
+  preview: string;
 }
 
 /** 泛用词不作为触发词。 */
@@ -58,17 +60,51 @@ function readHeader(file: string): { meta: Record<string, unknown> } | null {
   }
 }
 
-/** 读同名 .info 里的 trainedWords（作者标注的官方触发词）。 */
-function readTrainedWords(dir: string, name: string): string[] {
-  const p = join(dir, name.replace(/\.safetensors$/i, '.info'));
-  if (!existsSync(p)) return [];
+/** 读同名 .info 里的元数据（trainedWords 与 baseModel）。 */
+function readInfoMeta(loraPath: string): { trainedWords: string[]; baseModel: string } {
+  const p = loraPath.replace(/\.safetensors$/i, '.info');
+  if (!existsSync(p)) return { trainedWords: [], baseModel: '' };
   try {
-    const j = JSON.parse(readFileSync(p, 'utf8')) as { trainedWords?: unknown };
+    const j = JSON.parse(readFileSync(p, 'utf8')) as { trainedWords?: unknown; baseModel?: unknown };
     const arr = Array.isArray(j.trainedWords) ? j.trainedWords : [];
-    return arr.map((x) => String(x).trim()).filter((x) => x.length > 0 && x.length < 120);
+    return {
+      trainedWords: arr.map((x) => String(x).trim()).filter((x) => x.length > 0 && x.length < 120),
+      baseModel: typeof j.baseModel === 'string' ? j.baseModel.trim().toLowerCase() : '',
+    };
   } catch {
-    return [];
+    return { trainedWords: [], baseModel: '' };
   }
+}
+
+const PREVIEW_EXTS = ['.preview.png', '.preview.webp', '.preview.jpg', '.preview.jpeg', '.png', '.webp', '.jpg', '.jpeg'];
+
+function findPreview(loraPath: string): string {
+  const stem = loraPath.replace(/\.safetensors$/i, '');
+  for (const ext of PREVIEW_EXTS) {
+    const candidate = stem + ext;
+    if (existsSync(candidate)) return candidate;
+  }
+  return '';
+}
+
+function walkSafetensors(rootDir: string, curDir = rootDir, out: string[] = []): string[] {
+  let entries;
+  try {
+    entries = readdirSync(curDir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const ent of entries) {
+    if (ent.name.startsWith('.')) continue;
+    const full = join(curDir, ent.name);
+    if (ent.isDirectory()) {
+      walkSafetensors(rootDir, full, out);
+    } else if (ent.isFile() && ent.name.toLowerCase().endsWith('.safetensors')) {
+      const rel = relative(rootDir, full);
+      out.push(sep === '\\' ? rel.replace(/\//g, '\\') : rel);
+    }
+  }
+  return out;
 }
 
 function pickFromMeta(meta: Record<string, unknown>): string[] {
@@ -98,27 +134,23 @@ function pickFromMeta(meta: Record<string, unknown>): string[] {
     .slice(0, 8);
 }
 
-/** 扫一遍 loras 目录（按目录 mtime + 文件数缓存）。 */
+/** 递归扫一遍 loras 目录（按目录 mtime + 文件数缓存）。 */
 export function scanLoraCatalog(modelsDir: string): LoraInfo[] {
   const dir = String(modelsDir ?? '').trim();
   if (!dir) return [];
-  const loraDir = join(dir, 'loras');
-  let files: string[] = [];
+  const loraDir = /loras$/i.test(dir) ? dir : join(dir, 'loras');
+  const files = walkSafetensors(loraDir);
+  if (!files.length) return [];
   let latest = 0;
-  try {
-    files = readdirSync(loraDir).filter((f) => f.toLowerCase().endsWith('.safetensors'));
-    for (const f of files) {
-      try {
-        latest = Math.max(latest, statSync(join(loraDir, f)).mtimeMs);
-      } catch { /* ignore */ }
-    }
-  } catch {
-    return [];
+  for (const f of files) {
+    try {
+      latest = Math.max(latest, statSync(join(loraDir, f)).mtimeMs);
+    } catch { /* ignore */ }
   }
   if (cache && cache.dir === loraDir && cache.count === files.length && cache.latest === latest) return cache.items;
 
   const items: LoraInfo[] = [];
-  for (const f of files.sort()) {
+  for (const f of files.sort((a, b) => a.localeCompare(b))) {
     const p = join(loraDir, f);
     let size = 0;
     let mtimeMs = 0;
@@ -130,16 +162,24 @@ export function scanLoraCatalog(modelsDir: string): LoraInfo[] {
       continue;
     }
     const head = readHeader(p);
-    const archRaw = String(head?.meta?.ss_base_model_version ?? '').toLowerCase();
-    const fromMeta = head ? pickFromMeta(head.meta) : [];
-    const fromInfo = readTrainedWords(loraDir, f);
-    const words = fromInfo.length ? fromInfo : fromMeta;
-    const source = fromInfo.length ? 'info' : fromMeta.length ? 'meta' : '';
+    const meta = head?.meta ?? {};
+    const archMeta = `${meta['modelspec.architecture'] ?? ''} ${meta.ss_base_model_version ?? ''}`.toLowerCase();
+    const fromMeta = head ? pickFromMeta(meta) : [];
+    const infoMeta = readInfoMeta(p);
+    const words = infoMeta.trainedWords.length ? infoMeta.trainedWords : fromMeta;
+    const source = infoMeta.trainedWords.length ? 'info' : fromMeta.length ? 'meta' : '';
     const main = words.find((w) => !GENERIC.has(w.toLowerCase())) ?? '';
-    const dimRaw = Number(head?.meta?.ss_network_dim ?? 0);
+    const dimRaw = Number(meta.ss_network_dim ?? 0);
+
+    let arch: 'anima' | 'krea2' | 'moss' | '' = '';
+    const relLower = f.toLowerCase();
+    if (infoMeta.baseModel.includes('moss') || archMeta.includes('moss') || /^moss[\\/]/.test(relLower)) arch = 'moss';
+    else if (infoMeta.baseModel.includes('anima') || archMeta.includes('anima') || /^anima[\\/]/.test(relLower)) arch = 'anima';
+    else if (infoMeta.baseModel.includes('krea') || archMeta.includes('krea') || /^krea2?[\\/]/.test(relLower)) arch = 'krea2';
+
     items.push({
       name: f,
-      arch: archRaw.includes('anima') ? 'anima' : archRaw.includes('krea') ? 'krea2' : '',
+      arch,
       trigger: words.join(', '),
       mainTrigger: main,
       trainedWords: words,
@@ -147,6 +187,7 @@ export function scanLoraCatalog(modelsDir: string): LoraInfo[] {
       dim: Number.isFinite(dimRaw) ? dimRaw : 0,
       size,
       mtimeMs,
+      preview: findPreview(p),
     });
   }
   cache = { dir: loraDir, count: files.length, latest, items };

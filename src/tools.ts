@@ -28,8 +28,7 @@ export const TOOL_DECLS: ReadonlyArray<ToolSpec> = [
     name: 'imggen_draw',
     tags: ['act'],
     description:
-      '画一张图，存本地并发 QQ。prompt 只写画面；神态/动作/镜头/光线用关键词；人物/服饰/场景/道具填库里的名字。'
-      + 'to 抄消息 meta 里的 conv。回执含路径、尺寸和发送结果；「生成失败」不算成功。本地约 30 秒~2 分钟。',
+      '画图存本地并发 QQ。prompt 写画面；神态/动作/镜头/光线用关键词；人物/服饰/场景/道具填库名；to 抄 meta 的 conv。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -46,6 +45,10 @@ export const TOOL_DECLS: ReadonlyArray<ToolSpec> = [
         light: { type: 'string', description: '光线，不填用情境默认' },
         size: { type: 'string', description: '尺寸，如 1024x1024' },
         count: { type: 'integer', minimum: 1, maximum: 4, description: '张数，默认 1' },
+        lora: { type: 'string', description: '单次指定角色 LoRA 文件名（不改默认设置）' },
+        loras: { type: 'array', items: { type: 'string' }, description: '单次指定多个 LoRA 文件名（多角色同框时按顺序串联）' },
+        workflow: { type: 'string', description: '单次指定工作流模板文件名或路径' },
+        arch: { type: 'string', enum: ['krea2', 'anima', 'moss'], description: '单次或临时指定本地架构' },
         to: { type: 'string', description: 'group:<群号> / private:<QQ号>' },
         caption: { type: 'string', description: '跟图一起说的话' },
         send: { type: 'boolean', description: 'false = 只存不发' },
@@ -57,9 +60,7 @@ export const TOOL_DECLS: ReadonlyArray<ToolSpec> = [
     name: 'imggen_redraw',
     tags: ['act'],
     description:
-      '以图改图：拿一张已有的图当底图，按 prompt 重绘。file 填 imggen_list 的文件名或绝对路径，不填用最新一张。'
-      + 'denoise 越小越贴近原图（0.3 只是微调细节，0.7 改动很大），默认 0.55。'
-      + '底图的构图和人物位置会保留，只有画面内容按 prompt 变。只有本地 ComfyUI 支持，云端会拒绝。',
+      '以图改图（仅本地 ComfyUI）：用已有图当底图按 prompt 重绘，保留构图位置。file 不填用最新图，denoise 默认 0.55（0.3 微调/0.7 大改）。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -67,6 +68,8 @@ export const TOOL_DECLS: ReadonlyArray<ToolSpec> = [
         file: { type: 'string', description: '底图文件名或绝对路径；不填=最新一张' },
         prompt: { type: 'string', description: '改完要变成什么样，写英文 tag 更稳' },
         denoise: { type: 'number', minimum: 0.1, maximum: 0.95, description: '重绘幅度，默认 0.55' },
+        lora: { type: 'string', description: '单次指定 LoRA 文件名' },
+        loras: { type: 'array', items: { type: 'string' }, description: '单次指定多个 LoRA 文件名' },
         to: { type: 'string', description: 'group:<群号> / private:<QQ号>' },
         caption: { type: 'string', description: '跟图一起说的话' },
         send: { type: 'boolean', description: 'false = 只存不发' },
@@ -153,9 +156,7 @@ export const TOOL_DECLS: ReadonlyArray<ToolSpec> = [
     name: 'imggen_comfy',
     tags: ['read', 'act'],
     description:
-      '本地设置：status 看状态，list 列可用 LoRA / 工作流（按架构分组），'
-      + 'set 改（backend=local|cloud；model=本地模型架构名；lora=文件名，空串不挂；workflow=路径或文件名，空串用内置）。'
-      + 'profiles / useProfile / saveProfile 管后端档案。换画风、换 LoRA、快速试几张用它。',
+      '本地 ComfyUI 设置：status 看状态，list 列可用 LoRA/模板，set 改 backend/model/lora/loras/workflow，profiles/useProfile/saveProfile 管档案。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -163,12 +164,13 @@ export const TOOL_DECLS: ReadonlyArray<ToolSpec> = [
           q: { type: 'string', description: 'list 时按关键词过滤 LoRA / 工作流名' },
         action: {
           type: 'string',
-          enum: ['status', 'list', 'set', 'profiles', 'useProfile', 'saveProfile', 'restart'],
-          description: 'status 看状态；list 列 LoRA/工作流；set 改后端/模型/LoRA/工作流；profiles 列档案；useProfile 切档案；saveProfile 存档案',
+          enum: ['status', 'list', 'set', 'profiles', 'useProfile', 'saveProfile', 'restart', 'workflow', 'freeMemory', 'interrupt'],
+          description: 'status 看状态；list 列 LoRA/工作流；set 改后端/模型/LoRA/工作流；profiles 列档案；useProfile 切档案；saveProfile 存档案；workflow 看当前模板LoRA与触发词；freeMemory 释放显存；interrupt 中断当前任务',
         },
         backend: { type: 'string', enum: ['local', 'cloud'], description: 'set：local/cloud' },
-        model: { type: 'string', enum: ['krea2', 'anima'], description: 'set：本地模型架构（本机装的那几个；不确定先 status）' },
+        model: { type: 'string', enum: ['krea2', 'anima', 'moss'], description: 'set：本地模型架构（krea2 / anima / moss）' },
         lora: { type: 'string', description: 'set：角色 LoRA 文件名，空=不挂' },
+        loras: { type: 'array', items: { type: 'string' }, description: 'set：多个角色/画风 LoRA 文件名列表' },
         workflow: { type: 'string', description: 'set：工作流文件名，空=内置' },
         profile: { type: 'string', description: 'useProfile/saveProfile：档案名' },
         apiKey: { type: 'string', description: 'saveProfile：顺手把这个档案的 key 存下来（可选）' },

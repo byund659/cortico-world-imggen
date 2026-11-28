@@ -56,12 +56,34 @@ export function saveProfileKey(dir: string, profile: string, key: string): void 
 export function saveSecretKey(dir: string, key: string): void {
   const file = secretPath(dir);
   const value = String(key ?? '').trim();
+  let parsed: { apiKey?: string; profiles?: Record<string, string> } = {};
+  try {
+    if (existsSync(file)) parsed = JSON.parse(readFileSync(file, 'utf8')) as typeof parsed;
+  } catch {
+    parsed = {};
+  }
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ apiKey: value }, null, 2), { encoding: 'utf8', mode: 0o600 });
+  writeFileSync(file, JSON.stringify({ ...parsed, apiKey: value }, null, 2), { encoding: 'utf8', mode: 0o600 });
   try {
     chmodSync(file, 0o600);
   } catch {
     /* Windows 上没有意义，忽略 */
+  }
+}
+
+/** 列出每个档案的脱敏 key（未设则不包含）。 */
+export function listProfileKeyMasks(dir: string): Record<string, string> {
+  try {
+    const file = secretPath(dir);
+    if (!existsSync(file)) return {};
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { profiles?: Record<string, unknown> };
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed.profiles ?? {})) {
+      if (typeof v === 'string' && v.trim()) out[k] = maskKey(v);
+    }
+    return out;
+  } catch {
+    return {};
   }
 }
 
